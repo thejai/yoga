@@ -118,7 +118,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (path === '/admin/people') return send(res, 200, peoplePage({ people: db.people(), unmatched: db.unmatched(), base, liveToken }));
     if (!path.startsWith('/admin/sessions')) return send(res, 404, 'Not found', 'text/plain');
     const setup = [!base && 'PUBLIC_URL: your website address', !wa.ready && 'GALLABOX_API_KEY, GALLABOX_API_SECRET and GALLABOX_CHANNEL_ID: needed to send messages', !env.GALLABOX_WEBHOOK_SECRET && 'GALLABOX_WEBHOOK_SECRET: needed to receive VERIFY', !wa.sessionTemplate && 'GALLABOX_SESSION_TEMPLATE: needed to send links when you add a session', !wa.template && 'GALLABOX_REMINDER_TEMPLATE: needed to send reminders'].filter(Boolean);
-    send(res, error ? 400 : 200, sessionsPage({ sessions: db.sessions(), setup, error }));
+    send(res, error ? 400 : 200, sessionsPage({ sessions: db.sessions(), setup, error, now: now() }));
   }
 
   async function route(req, res) {
