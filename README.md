@@ -36,9 +36,32 @@ Use a host that runs Node, such as Railway. Static hosting (GitHub Pages) shows 
 1. Connect +91 98701 40021. To use another number, change `WHATSAPP` in `js/data.js`.
 2. Create an API key and copy the channel ID.
 3. In Settings > Webhooks, add `https://yourdomain.com/webhooks/gallabox` for the `Message.Received` event, with a Secret. Put the same Secret in `GALLABOX_WEBHOOK_SECRET`.
-4. Get two templates approved:
-   - Session: "Hi {{1}}, your free yoga session is on {{2}}. Your class link: {{3}} Please keep it for the day."
-   - Reminder: "Hi {{1}}, your free yoga session starts in {{2}}. Join here: {{3}} See you on the mat."
+4. Get these two templates approved (category Utility, language English).
+
+   `alder_session`: {{1}} name, {{2}} day and time, {{3}} class link
+
+   ```text
+   Namaste {{1}}! 🙏✨
+
+   Your free yoga session is booked 💚
+
+   🗓️ *When:* {{2}}
+   🧘 *Your class link:* {{3}}
+
+   Keep a mat and some water ready, wear something comfy, and come just as you are. See you on the mat! 🌸
+   ```
+
+   `alder_reminder`: {{1}} name, {{2}} time left, {{3}} class link
+
+   ```text
+   Hi {{1}}! 🌞
+
+   Your free yoga session starts in *{{2}}* ⏰
+
+   🧘 *Join here:* {{3}}
+
+   Roll out your mat, take a deep breath, and let’s feel good together 💚🌿
+   ```
 5. Turn off any Gallabox bot reply to "verify", or keep it to a short greeting. This app sends the links.
 
 `server/gallabox.js` holds the Gallabox request and message formats. Confirm them against the Gallabox docs with a real message before launch.

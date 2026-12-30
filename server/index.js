@@ -26,7 +26,19 @@ export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
 
   // ---------- messages ----------
   const link = p => `${base}/live/${liveToken(p)}`;
-  const welcome = p => { const s = db.session(p.session_id); return `Hi ${p.name.split(' ')[0]}, your number is verified ✅\n\n${s ? `Your free session: ${day(s.starts_at)}` : 'We’ll send you the time of your free session here.'}\n\nYour class link (just for you):\n${link(p)}\n\nInvite friends with this link:\n${base}/r/${p.id}` };
+  const welcome = p => { const s = db.session(p.session_id); return `Namaste ${p.name.split(' ')[0]}! 🙏✨
+
+You’re verified, and we’re so happy to have you in the Alder family 💚
+
+${s ? `🗓️ *Your free session*\n${day(s.starts_at)}` : '🗓️ We’ll send you the time of your free session here very soon.'}
+
+🧘 *Your class link* (just for you)
+${link(p)}
+
+🌿 *Yoga is better with friends!* Share this link with yours:
+${base}/r/${p.id}
+
+Take a deep breath, smile, and see you on the mat 🌸` };
   const each = async (list, fn) => { const it = list.values(); await Promise.all(Array.from({ length: 5 }, async () => { for (const x of it) await fn(x) })) };
   const attempt = async (fn, done) => { try { await fn(); done() } catch (e) { console.error('Send failed:', e.message); done(e.message) } };
   let running = null, again = false;
