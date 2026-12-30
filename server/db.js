@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LINK_COOLDOWN = 10 * 60e3;
+const SLOT = '((s.starts_at/60000+330)%1440)'; // start time as minutes after midnight, India time
 
 export function openDb(dir) {
   if (dir !== ':memory:') mkdirSync(dir, { recursive: true });
@@ -22,6 +23,8 @@ export function openDb(dir) {
       person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, session INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       minutes INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent_at INTEGER, PRIMARY KEY(person, session, minutes));
     CREATE TABLE IF NOT EXISTS unmatched(phone TEXT PRIMARY KEY, name TEXT, at INTEGER NOT NULL);`);
+  // Columns added after the first release
+  for (const [t, c, type] of [['people', 'slot', 'INTEGER'], ['sessions', 'trainer', "TEXT NOT NULL DEFAULT ''"]]) if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name=?`).get(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
   const q = {}, sql = s => q[s] ??= db.prepare(s);
   const person = id => sql('SELECT * FROM people WHERE id=?').get(id);
 
@@ -30,9 +33,9 @@ export function openDb(dir) {
     const base = name.normalize('NFKD').replace(/\p{M}/gu, '').split(/\s+/)[0].replace(/[^a-z]/gi, '').toUpperCase().slice(0, 12) || 'YOGA';
     for (let i = 0; ; i++) { const id = `${base}-${i < 20 ? randomInt(1000, 10000) : randomInt(100000, 1000000)}`; if (!person(id)) return id }
   }
-  // Give every verified person without a session the next one that has not ended
+  // Give every verified person without a session the next one that has not ended, at the time they chose if they chose one
   const assign = now => {
-    sql(`UPDATE people SET session_id=(SELECT id FROM sessions WHERE ends_at>? ORDER BY starts_at LIMIT 1) WHERE verified_at IS NOT NULL AND session_id IS NULL`).run(now);
+    sql(`UPDATE people SET session_id=(SELECT s.id FROM sessions s WHERE s.ends_at>? AND (people.slot IS NULL OR people.slot=${SLOT}) ORDER BY s.starts_at LIMIT 1) WHERE verified_at IS NOT NULL AND session_id IS NULL`).run(now);
     sql('INSERT OR IGNORE INTO bookings(person,session,created_at) SELECT id,session_id,? FROM people WHERE session_id IS NOT NULL').run(now);
   };
 
@@ -54,13 +57,21 @@ export function openDb(dir) {
       sql('DELETE FROM unmatched WHERE phone=?').run(phone);
       assign(now); return person(p.id);
     },
+    // slot: minutes after midnight, India time. Without a session at that time yet, they join the first one that is added.
+    choose(p, slot, now = Date.now()) {
+      const s = sql(`SELECT s.id FROM sessions s WHERE s.ends_at>? AND ${SLOT}=? ORDER BY s.starts_at LIMIT 1`).get(now, slot);
+      sql('UPDATE people SET slot=?, session_id=? WHERE id=?').run(slot, s?.id ?? null, p.id);
+      sql('DELETE FROM bookings WHERE person=? AND session IS NOT ? AND attended_at IS NULL AND session IN (SELECT id FROM sessions WHERE ends_at>?)').run(p.id, s?.id ?? null, now);
+      assign(now); if (s) sql('UPDATE bookings SET invited_at=COALESCE(invited_at,?) WHERE person=? AND session=?').run(now, p.id, s.id); // the bot shows it to them
+      return person(p.id);
+    },
     byLiveToken(t) { const m = /^(.+)-([0-9a-f]{12})$/.exec(t), p = m && person(m[1]); return p && p.live_key === m[2] ? p : null },
     session: id => id ? sql('SELECT * FROM sessions WHERE id=?').get(id) : undefined,
     sessions: () => sql('SELECT s.*, (SELECT COUNT(*) FROM bookings WHERE session=s.id) people, (SELECT COUNT(invited_at) FROM bookings WHERE session=s.id) invited, (SELECT COUNT(attended_at) FROM bookings WHERE session=s.id) joined FROM sessions s ORDER BY starts_at DESC').all(),
     // everyone: also move people whose last session has finished into this one
     addSession(s, now = Date.now(), everyone = false) {
-      const id = sql('INSERT INTO sessions(title,video,starts_at,ends_at) VALUES(?,?,?,?)').run(s.title, s.video, s.starts_at, s.ends_at).lastInsertRowid;
-      if (everyone) sql('UPDATE people SET session_id=? WHERE verified_at IS NOT NULL AND session_id IN (SELECT id FROM sessions WHERE ends_at<=?)').run(id, now);
+      const id = sql('INSERT INTO sessions(title,video,starts_at,ends_at,trainer) VALUES(?,?,?,?,?)').run(s.title, s.video, s.starts_at, s.ends_at, s.trainer || '').lastInsertRowid;
+      if (everyone) sql(`UPDATE people SET session_id=? WHERE verified_at IS NOT NULL AND session_id IN (SELECT id FROM sessions WHERE ends_at<=?) AND (slot IS NULL OR slot=(SELECT ${SLOT} FROM sessions s WHERE s.id=?))`).run(id, now, id);
       assign(now);
     },
     setVideo: (id, video) => sql('UPDATE sessions SET video=? WHERE id=?').run(video, id),

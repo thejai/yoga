@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { createApp, liveToken, mobile, youtubeId } from '../server/index.js';
+import { createApp, liveToken, mobile, slotOf, youtubeId } from '../server/index.js';
 
 const MIN = 60e3, T0 = Date.parse('2030-01-01T10:00:00+05:30');
 async function app(t, over = {}) {
@@ -89,9 +89,30 @@ test('the Gallabox bot can answer VERIFY instead', async t => {
   assert.equal((await ask('9876543210', 'no')).status, 401); assert.equal(a.db.person(p.id).verified_at, null);
   a.db.addSession({ title: 'x', video: 'abcdefghijk', starts_at: T0 + 300 * MIN, ends_at: T0 + 360 * MIN }, T0);
   await a.hook('919876543210'); const d = await (await ask('+919876543210')).json();
-  assert.deepEqual(d, { registered: 'yes', name: 'Priya', class_link: 'https://alder.test/live/' + liveToken(p), referral_link: 'https://alder.test/r/' + p.id, session_when: d.session_when, session_date: 'Tuesday, 1 January' }); assert.match(d.session_when, /3:00 pm/);
+  assert.deepEqual(d, { registered: 'yes', name: 'Priya', trainer: 'your teacher', class_link: 'https://alder.test/live/' + liveToken(p), referral_link: 'https://alder.test/r/' + p.id, session_when: d.session_when, session_date: 'Tuesday, 1 January' }); assert.match(d.session_when, /3:00 pm/);
   await a.hook('919876543211'); assert.equal(a.c.sent.length, 0);
   a.c.t += 3 * MIN; await a.tick(); assert.deepEqual(a.c.sent.map(s => s.recipient.name), ['Ravi']); // the bot never asked about Ravi
   assert.equal((await (await ask('9000000000')).json()).registered, 'no');
   assert.equal((await (await app(t)).f('/api/bot/contact?phone=9876543210', { headers: { 'x-bot-key': '' } })).status, 401);
+});
+
+test('people choose a class time in the bot', async t => {
+  assert.deepEqual(['6:30 AM', '🌅 6.30am', '5 PM', '12:00 am', '12:15 p.m.', '5:00', 'x'].map(slotOf), [390, 390, 1020, 0, 735, -1, -1]);
+  const a = await app(t, { BOT_KEY: 'bk', GALLABOX_BOT_REPLIES: 'yes' }), get = async p => (await a.f('/api/bot/' + p, { headers: { 'x-bot-key': 'bk' } })).json();
+  const pick = time => get('choose?phone=9876543210&time=' + encodeURIComponent(time)), add = (starts, trainer, who) => a.admin('/admin/sessions', { title: 'Yoga', trainer, video: 'abcdefghijk', starts, minutes: '60', who });
+  await a.reg('Priya', '9876543210'); await add('2030-01-01T17:00', 'Claire Bennett'); await add('2030-01-02T06:30', 'Anil Chopra');
+  assert.equal((await get('contact?phone=9876543210')).trainer, 'Claire Bennett');
+  let d = await pick('6:30 AM'); assert.equal(d.trainer, 'Anil Chopra'); assert.match(d.session_when, /2 January.*6:30/);
+  assert.deepEqual(a.db.sessions().map(s => s.people), [1, 0]); assert.equal((await pick('6:30')).error, 'time');
+  assert.equal((await pick('7:00 PM')).session_when, '7:00 pm, date coming soon'); assert.equal(a.db.byPhone('9876543210').session_id, null);
+  await add('2030-01-03T18:00', 'Anil Chopra'); assert.equal(a.c.sent.length, 0);
+  await add('2030-01-03T19:00', 'Claire Bennett'); assert.equal(a.c.sent.length, 1); assert.match(a.c.sent[0].whatsapp.template.bodyValues[2], /3 January.*7:00/);
+  a.c.t = Date.parse('2030-01-03T21:00:00+05:30'); await add('2030-01-05T06:30', 'x', 'everyone'); assert.equal(a.c.sent.length, 1); await add('2030-01-05T19:00', 'x', 'everyone'); assert.equal(a.c.sent.length, 2);
+});
+
+test('a database from the first release still opens', async () => {
+  const { mkdtempSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path'), { openDb } = await import('../server/db.js');
+  const dir = mkdtempSync(join(tmpdir(), 'alder-')); let db = openDb(dir); db.register({ name: 'Priya', phone: '9876543210' });
+  db.raw.exec('ALTER TABLE people DROP COLUMN slot; ALTER TABLE sessions DROP COLUMN trainer'); db.raw.close();
+  db = openDb(dir); assert.equal(db.byPhone('9876543210').slot, null); db.raw.close(); openDb(dir).raw.close();
 });
