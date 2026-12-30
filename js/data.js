@@ -3,7 +3,7 @@ const BRAND = 'Alder';
 
 // WhatsApp opens to this number, with this message already typed, when someone submits their phone number.
 // Country code first, digits only.
-const WHATSAPP = { number: '919870140021', text: 'verify' };
+const WHATSAPP = { number: '919870140021', text: 'VERIFY' };
 
 const TEACHERS = [
   { id: 'anil', name: 'Anil Chopra', role: 'Yoga and strength', tone: 'moss', line: 'Teaches slowly and explains every pose before you try it.',

@@ -11,7 +11,7 @@ Then open http://localhost:3000, and http://localhost:3000/admin (any username, 
 
 ## How it works
 
-1. Someone enters their name and number. They are saved with an internal ID such as `PRIYA-4821`, and WhatsApp opens with "verify" typed.
+1. Someone enters their name and number. They are saved with an internal ID such as `PRIYA-4821`, and WhatsApp opens with "VERIFY" typed.
 2. Gallabox passes the message to `/webhooks/gallabox`. The sender's number is matched to the registration and marked verified.
 3. They get a class link (`/live/PRIYA-4821-<private code>`) and a referral link (`/r/PRIYA-4821`).
 4. Reminders go out 60, 30, 15 and 5 minutes before their session.

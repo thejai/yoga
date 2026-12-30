@@ -34,7 +34,7 @@ test('register, verify, links, referral count', async t => {
   assert.ok(a.c.sent[0].whatsapp.text.body.includes(`https://alder.test/live/${liveToken(p)}`) && a.c.sent[0].whatsapp.text.body.includes(`https://alder.test/r/${p.id}`));
   const r = await a.f('/r/' + p.id); assert.equal(r.status, 302); const ck = r.headers.get('set-cookie').split(';')[0];
   await a.reg('Ravi', '9876543211', ck); assert.equal(a.db.referrals(p.id), 0);
-  await a.hook('919876543211'); await a.hook('919876543211'); assert.equal(a.db.referrals(p.id), 1);
+  await a.hook('919876543211', 'VERIFY'); await a.hook('919876543211'); assert.equal(a.db.referrals(p.id), 1);
   await a.reg('Ravi', '9876543211', ck); assert.equal(a.db.referrals(p.id), 1);
   assert.equal((await a.f('/r/NOBODY-1234')).headers.get('set-cookie'), null);
   await a.reg('प्रिया', '9876543212'); assert.match(a.db.byPhone('9876543212').id, /^YOGA-/);
