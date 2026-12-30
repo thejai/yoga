@@ -50,7 +50,7 @@ const BENEFITS = [
 
 const STEPS = [
   { name: 'Join us', img: 'group', pos: '50% 60%', text: 'Your first live yoga session is free. You don’t need any experience, and we don’t ask for payment details.' },
-  { name: 'Share your number', img: 'mats', text: 'Leave your phone number in the box at the top of this page. That’s the only thing we need from you.' },
+  { name: 'Share your number', img: 'mats', text: 'Leave your name and phone number in the box at the top of this page. That’s all we need from you.' },
   { name: 'We’ll connect with you', img: 'garden', pos: '45% 40%', text: 'We’ll confirm that we have your number and let you know when we can schedule your session.' }
 ];
 

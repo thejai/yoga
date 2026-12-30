@@ -120,3 +120,4 @@ footer{background:var(--forest);color:#fff;padding:clamp(60px,7vw,110px) var(--g
 .hero video{filter:brightness(.7)}@media(max-width:760px){.hero video{filter:brightness(.6)}}
 .phone .cc{display:grid;place-items:center;border-radius:99px;min-height:52px;background:#fff;color:var(--ink);font-weight:550}.phone{grid-template-columns:72px 1fr}.lite .cc{box-shadow:inset 0 0 0 1px #8b9384}
 @media(max-width:760px){.hero video{object-position:46% 50%}}
+.glass .nm{border:0;border-radius:99px;min-height:52px;color:var(--ink)}.lite .nm{box-shadow:inset 0 0 0 1px #8b9384}

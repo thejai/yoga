@@ -1,0 +1,78 @@
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes, randomInt } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const LINK_COOLDOWN = 10 * 60e3;
+
+export function openDb(dir) {
+  if (dir !== ':memory:') mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(dir === ':memory:' ? dir : join(dir, 'alder.db'));
+  db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, title TEXT NOT NULL, video TEXT NOT NULL, starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS people(
+      id TEXT PRIMARY KEY, phone TEXT NOT NULL UNIQUE, name TEXT NOT NULL, live_key TEXT NOT NULL, referred_by TEXT,
+      created_at INTEGER NOT NULL, verified_at INTEGER, session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL, attended_at INTEGER,
+      links_sent_at INTEGER, links_tries INTEGER NOT NULL DEFAULT 0, last_error TEXT);
+    CREATE INDEX IF NOT EXISTS people_ref ON people(referred_by);
+    CREATE TABLE IF NOT EXISTS reminders(
+      person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, session INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      minutes INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent_at INTEGER, PRIMARY KEY(person, session, minutes));
+    CREATE TABLE IF NOT EXISTS unmatched(phone TEXT PRIMARY KEY, name TEXT, at INTEGER NOT NULL);`);
+  const q = {}, sql = s => q[s] ??= db.prepare(s);
+  const person = id => sql('SELECT * FROM people WHERE id=?').get(id);
+
+  // Internal ID: first name plus a random number, e.g. PRIYA-4821
+  function newId(name) {
+    const base = name.normalize('NFKD').replace(/\p{M}/gu, '').split(/\s+/)[0].replace(/[^a-z]/gi, '').toUpperCase().slice(0, 12) || 'YOGA';
+    for (let i = 0; ; i++) { const id = `${base}-${i < 20 ? randomInt(1000, 10000) : randomInt(100000, 1000000)}`; if (!person(id)) return id }
+  }
+  // Give every verified person without a session the next one that has not ended
+  const assign = now => sql(`UPDATE people SET session_id=(SELECT id FROM sessions WHERE ends_at>? ORDER BY starts_at LIMIT 1) WHERE verified_at IS NOT NULL AND session_id IS NULL`).run(now);
+
+  return {
+    raw: db, person, assign,
+    byPhone: p => sql('SELECT * FROM people WHERE phone=?').get(p),
+    // One record per phone number. Registering again keeps the first record.
+    register({ name, phone, ref }, now = Date.now()) {
+      const old = this.byPhone(phone); if (old) return old;
+      const id = newId(name), from = ref && person(ref) ? ref : null;
+      sql('INSERT INTO people(id,phone,name,live_key,referred_by,created_at) VALUES(?,?,?,?,?,?)').run(id, phone, name, randomBytes(6).toString('hex'), from, now);
+      return person(id);
+    },
+    verify(phone, waName, now = Date.now()) {
+      const p = this.byPhone(phone);
+      if (!p) { sql('INSERT INTO unmatched VALUES(?,?,?) ON CONFLICT(phone) DO UPDATE SET at=excluded.at').run(phone, waName || null, now); return null }
+      sql('UPDATE people SET verified_at=COALESCE(verified_at,?) WHERE id=?').run(now, p.id);
+      if (!p.links_sent_at || now - p.links_sent_at > LINK_COOLDOWN) sql('UPDATE people SET links_sent_at=NULL, links_tries=0 WHERE id=?').run(p.id);
+      sql('DELETE FROM unmatched WHERE phone=?').run(phone);
+      assign(now); return person(p.id);
+    },
+    byLiveToken(t) { const m = /^(.+)-([0-9a-f]{12})$/.exec(t), p = m && person(m[1]); return p && p.live_key === m[2] ? p : null },
+    session: id => id ? sql('SELECT * FROM sessions WHERE id=?').get(id) : undefined,
+    sessions: () => sql('SELECT s.*, (SELECT COUNT(*) FROM people WHERE session_id=s.id) people, (SELECT COUNT(*) FROM people WHERE session_id=s.id AND attended_at IS NOT NULL) joined FROM sessions s ORDER BY starts_at DESC').all(),
+    addSession(s, now = Date.now()) { sql('INSERT INTO sessions(title,video,starts_at,ends_at) VALUES(?,?,?,?)').run(s.title, s.video, s.starts_at, s.ends_at); assign(now) },
+    deleteSession(id, now = Date.now()) { sql('DELETE FROM sessions WHERE id=?').run(id); assign(now) },
+    deletePerson: id => sql('DELETE FROM people WHERE id=?').run(id),
+    attended: (id, now = Date.now()) => sql('UPDATE people SET attended_at=COALESCE(attended_at,?) WHERE id=?').run(now, id),
+    // A referral counts once the friend has verified
+    referrals: id => sql('SELECT COUNT(*) n FROM people WHERE referred_by=? AND verified_at IS NOT NULL').get(id).n,
+    people: () => sql('SELECT p.*, s.title session_title, (SELECT COUNT(*) FROM people r WHERE r.referred_by=p.id AND r.verified_at IS NOT NULL) referrals FROM people p LEFT JOIN sessions s ON s.id=p.session_id ORDER BY p.created_at DESC').all(),
+    unmatched: () => sql('SELECT * FROM unmatched ORDER BY at DESC').all(),
+    linksDue: () => sql('SELECT * FROM people WHERE verified_at IS NOT NULL AND links_sent_at IS NULL AND links_tries<5').all(),
+    linksResult: (id, now, err) => err ? sql('UPDATE people SET links_tries=links_tries+1, last_error=? WHERE id=?').run(err, id) : sql('UPDATE people SET links_sent_at=?, last_error=NULL WHERE id=?').run(now, id),
+    // For each session about to start, only the most recent reminder that is due, so a restart never sends a backlog.
+    remindersDue(minutes, now) {
+      const out = [];
+      for (const s of sql('SELECT * FROM sessions WHERE starts_at>? AND starts_at<=?').all(now, now + Math.max(...minutes) * 60e3)) {
+        const m = Math.min(...minutes.filter(x => s.starts_at - x * 60e3 <= now)), due = s.starts_at - m * 60e3;
+        for (const p of sql(`SELECT p.* FROM people p LEFT JOIN reminders r ON r.person=p.id AND r.session=p.session_id AND r.minutes=? WHERE p.session_id=? AND p.verified_at<=? AND r.sent_at IS NULL AND COALESCE(r.tries,0)<3`).all(m, s.id, due)) out.push({ person: p, session: s, minutes: m });
+      }
+      return out;
+    },
+    reminderResult({ person: p, session: s, minutes: m }, now, err) {
+      sql('INSERT INTO reminders(person,session,minutes,tries,sent_at) VALUES(?,?,?,1,?) ON CONFLICT DO UPDATE SET tries=tries+1, sent_at=excluded.sent_at').run(p.id, s.id, m, err ? null : now);
+      sql('UPDATE people SET last_error=? WHERE id=?').run(err || null, p.id);
+    }
+  };
+}
