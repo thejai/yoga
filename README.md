@@ -62,6 +62,29 @@ Use a host that runs Node, such as Railway. Static hosting (GitHub Pages) shows 
 
    Roll out your mat, take a deep breath, and let’s feel good together 💚🌿
    ```
+   `alder_review` (set as `GALLABOX_REVIEW_TEMPLATE`), sent when a class ends to people who opened it: {{1}} name, {{2}} session title
+
+   ```text
+   Hi {{1}}! 🌸
+
+   Thank you for joining *{{2}}* with us today 💚
+
+   How was it? Reply with a rating from 1 to 5 ⭐ and tell us what you loved or what we can do better.
+
+   Your words help us grow 🙏✨
+   ```
+
+   `alder_missed` (set as `GALLABOX_MISSED_TEMPLATE`), sent when a class ends to people who had the link and didn't open it: {{1}} name, {{2}} day and time
+
+   ```text
+   Hi {{1}}! 💚
+
+   We missed you at your free yoga session on {{2}} 🧘
+
+   No worries, there is always another chance. Reply *VERIFY* to pick a new class time 🌿
+   ```
+
+   "Joined" means they opened their class link while the class was open.
 5. Choose who answers VERIFY:
    - **This app** (default): turn off any Gallabox bot for that word.
    - **A Gallabox bot:** set `BOT_KEY` to a long random key. As the bot's first step, call `GET https://yourdomain.com/api/bot/contact?phone=<contact's phone>` with the header `x-bot-key: <the key>`. It answers with `name`, `class_link`, `referral_link`, `trainer`, `session_when`, `session_date`, `registered` (yes/no) and `returning` (yes when they already picked a time and that class isn't over, even if its session isn't added yet, so the bot can just send their link) for use in the bot's messages. To let people pick a class time, call `/api/bot/choose?phone=<phone>&time=<choice>` after they pick, with the same header. The choice must include AM or PM, such as `6:30 AM`. It moves them to the next session at that time and returns the same fields. Once that works, set `GALLABOX_BOT_REPLIES=yes` so this app stops sending its own reply.

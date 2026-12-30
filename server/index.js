@@ -63,6 +63,9 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (!botReplies) await each(db.linksDue(), p => attempt(() => wa.text(p, welcome(p)), e => db.linksResult(p, now(), e)));
     if (wa.sessionTemplate) await each(db.invitesDue(now(), botReplies ? 120e3 : undefined), p => attempt(() => wa.fromTemplate(wa.sessionTemplate, p, day(db.session(p.session_id).starts_at), link(p)), e => db.inviteResult(p, now(), e)));
     if (wa.template) await each(db.remindersDue(minutes, now()), r => attempt(() => wa.fromTemplate(wa.template, r.person, left(r.minutes), link(r.person)), e => db.reminderResult(r, now(), e)));
+    // After the class: ask those who joined for a review, and invite those who didn't to pick another time
+    if (wa.reviewTemplate) await each(db.followUpsDue(true, now()), p => attempt(() => wa.fromTemplate(wa.reviewTemplate, p, p.class_title), e => db.followUpResult(p, now(), e)));
+    if (wa.missedTemplate) await each(db.followUpsDue(false, now()), p => attempt(() => wa.fromTemplate(wa.missedTemplate, p, day(p.class_at)), e => db.followUpResult(p, now(), e)));
   }
   // Never two runs at once, so nothing is sent twice
   function tick() {
@@ -133,9 +136,9 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       if (!error) { tick(); return to(res, '/admin/sessions') }
     } else if (post) return send(res, 404, 'Not found', 'text/plain');
     if (path === '/admin' || path === '/admin/') return to(res, '/admin/sessions');
-    if (path === '/admin/people') return send(res, 200, peoplePage({ clock, people: db.people(), unmatched: db.unmatched(), base, liveToken }));
+    if (path === '/admin/people') return send(res, 200, peoplePage({ clock, people: db.people(now()), now: now(), unmatched: db.unmatched(), base, liveToken }));
     if (!path.startsWith('/admin/sessions')) return send(res, 404, 'Not found', 'text/plain');
-    const setup = [!base && 'PUBLIC_URL: your website address', !wa.ready && 'GALLABOX_API_KEY, GALLABOX_API_SECRET and GALLABOX_CHANNEL_ID: needed to send messages', !env.GALLABOX_WEBHOOK_SECRET && 'GALLABOX_WEBHOOK_SECRET: needed to receive VERIFY', !wa.sessionTemplate && 'GALLABOX_SESSION_TEMPLATE: needed to send links when you add a session', !wa.template && 'GALLABOX_REMINDER_TEMPLATE: needed to send reminders'].filter(Boolean);
+    const setup = [!wa.reviewTemplate && 'GALLABOX_REVIEW_TEMPLATE: needed to ask for a review after class', !wa.missedTemplate && 'GALLABOX_MISSED_TEMPLATE: needed to message people who missed their class', !base && 'PUBLIC_URL: your website address', !wa.ready && 'GALLABOX_API_KEY, GALLABOX_API_SECRET and GALLABOX_CHANNEL_ID: needed to send messages', !env.GALLABOX_WEBHOOK_SECRET && 'GALLABOX_WEBHOOK_SECRET: needed to receive VERIFY', !wa.sessionTemplate && 'GALLABOX_SESSION_TEMPLATE: needed to send links when you add a session', !wa.template && 'GALLABOX_REMINDER_TEMPLATE: needed to send reminders'].filter(Boolean);
     send(res, error ? 400 : 200, sessionsPage({ classUrl, calls, sessions: db.sessions(), setup, error, now: now() }));
   }
 

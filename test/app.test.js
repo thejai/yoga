@@ -113,7 +113,7 @@ test('people choose a class time in the bot', async t => {
 test('a database from the first release still opens', async () => {
   const { mkdtempSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path'), { openDb } = await import('../server/db.js');
   const dir = mkdtempSync(join(tmpdir(), 'alder-')); let db = openDb(dir); db.register({ name: 'Priya', phone: '9876543210' });
-  db.raw.exec('ALTER TABLE people DROP COLUMN slot; ALTER TABLE sessions DROP COLUMN trainer'); db.raw.close();
+  db.raw.exec('ALTER TABLE people DROP COLUMN slot; ALTER TABLE sessions DROP COLUMN trainer; ALTER TABLE bookings DROP COLUMN followed_at; ALTER TABLE bookings DROP COLUMN follow_tries'); db.raw.close();
   db = openDb(dir); assert.equal(db.byPhone('9876543210').slot, null); db.raw.close(); openDb(dir).raw.close();
 });
 
@@ -163,4 +163,19 @@ test('class links can go to any platform, but only to safe https links', async t
   assert.equal((await add('https://alder.test/live/x')).status, 400); assert.equal((await add('https://us02web.zoom.us/j/123')).status, 303);
   a.c.t = Date.parse('2030-01-01T11:50:00+05:30');
   const d = await (await a.f('/api/live/' + liveToken(a.db.byPhone('9876543210')), { method: 'POST' })).json(); assert.equal(d.url, 'https://us02web.zoom.us/j/123'); assert.equal(d.platform, 'Zoom');
+});
+
+test('after class, people who joined get a review request and the others a different message, once', async t => {
+  const a = await app(t, { GALLABOX_REVIEW_TEMPLATE: 'rev', GALLABOX_MISSED_TEMPLATE: 'mis' }), at = s => a.c.t = Date.parse(`2030-01-01T${s}:00+05:30`), got = () => a.c.sent.map(s => [s.recipient.phone, s.whatsapp.template.templateName, s.whatsapp.template.bodyValues]);
+  for (const [n, p] of [['Priya', '9876543210'], ['Ravi', '9876543211'], ['Late', '9876543212']]) await a.reg(n, p);
+  await a.hook('919876543210'); await a.hook('919876543211'); await a.admin('/admin/sessions', { title: 'Morning flow', video: 'abcdefghijk', starts: '2030-01-01T12:00', minutes: '60' });
+  at('12:05'); await a.f('/api/live/' + liveToken(a.db.byPhone('9876543210')), { method: 'POST' }); a.c.sent.length = 0;
+  at('12:59'); await a.tick(); assert.equal(a.c.sent.length, 0);
+  at('13:00'); a.c.fail = true; await a.tick(); a.c.fail = false; await a.tick(); await a.tick();
+  const g = got().sort(); assert.equal(g.length, 2); assert.deepEqual(g[0], ['919876543210', 'rev', { 1: 'Priya', 2: 'Morning flow' }]);
+  assert.equal(g[1][1], 'mis'); assert.equal(Object.keys(g[1][2]).length, 2); assert.match(g[1][2][2], /1 January.*12:00/);
+  const h = await (await a.admin('/admin/people')).text(); assert.match(h, /Joined<\/span> /); assert.match(h, />Missed</); assert.match(h, /1 of 1/); assert.match(h, /0 of 1/);
+  // turned on only later: nothing goes out for old classes
+  const b = await app(t, { GALLABOX_REVIEW_TEMPLATE: 'rev' }); await b.reg('Priya', '9876543210'); await b.hook('919876543210'); await b.admin('/admin/sessions', { title: 'x', video: 'abcdefghijk', starts: '2030-01-01T12:00', minutes: '60' });
+  b.c.t = Date.parse('2030-01-01T12:05:00+05:30'); await b.f('/api/live/' + liveToken(b.db.byPhone('9876543210')), { method: 'POST' }); b.c.sent.length = 0; b.c.t = Date.parse('2030-01-01T16:01:00+05:30'); await b.tick(); assert.equal(b.c.sent.length, 0);
 });

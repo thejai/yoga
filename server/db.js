@@ -24,7 +24,7 @@ export function openDb(dir) {
       minutes INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent_at INTEGER, PRIMARY KEY(person, session, minutes));
     CREATE TABLE IF NOT EXISTS unmatched(phone TEXT PRIMARY KEY, name TEXT, at INTEGER NOT NULL);`);
   // Columns added after the first release
-  for (const [t, c, type] of [['people', 'slot', 'INTEGER'], ['sessions', 'trainer', "TEXT NOT NULL DEFAULT ''"]]) if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name=?`).get(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
+  for (const [t, c, type] of [['people', 'slot', 'INTEGER'], ['sessions', 'trainer', "TEXT NOT NULL DEFAULT ''"], ['bookings', 'followed_at', 'INTEGER'], ['bookings', 'follow_tries', 'INTEGER NOT NULL DEFAULT 0']]) if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name=?`).get(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
   const q = {}, sql = s => q[s] ??= db.prepare(s);
   const person = id => sql('SELECT * FROM people WHERE id=?').get(id);
 
@@ -68,7 +68,7 @@ export function openDb(dir) {
     },
     byLiveToken(t) { const m = /^(.+)-([0-9a-f]{12})$/.exec(t), p = m && person(m[1]); return p && p.live_key === m[2] ? p : null },
     session: id => id ? sql('SELECT * FROM sessions WHERE id=?').get(id) : undefined,
-    sessions: () => sql('SELECT s.*, (SELECT COUNT(*) FROM bookings WHERE session=s.id) people, (SELECT COUNT(invited_at) FROM bookings WHERE session=s.id) invited, (SELECT COUNT(attended_at) FROM bookings WHERE session=s.id) joined FROM sessions s ORDER BY starts_at DESC').all(),
+    sessions: () => sql('SELECT s.*, (SELECT COUNT(*) FROM bookings WHERE session=s.id) people, (SELECT COUNT(invited_at) FROM bookings WHERE session=s.id) invited, (SELECT COUNT(attended_at) FROM bookings WHERE session=s.id) joined, (SELECT COUNT(followed_at) FROM bookings WHERE session=s.id) followed FROM sessions s ORDER BY starts_at DESC').all(),
     // everyone: also move people whose last session has finished into this one
     addSession(s, now = Date.now(), everyone = false) {
       const id = sql('INSERT INTO sessions(title,video,starts_at,ends_at,trainer) VALUES(?,?,?,?,?)').run(s.title, s.video, s.starts_at, s.ends_at, s.trainer || '').lastInsertRowid;
@@ -88,7 +88,7 @@ export function openDb(dir) {
     attended: (p, now = Date.now()) => sql('UPDATE bookings SET attended_at=COALESCE(attended_at,?) WHERE person=? AND session=?').run(now, p.id, p.session_id),
     // A referral counts once the friend has verified
     referrals: id => sql('SELECT COUNT(*) n FROM people WHERE referred_by=? AND verified_at IS NOT NULL').get(id).n,
-    people: () => sql('SELECT p.*, s.title session_title, s.starts_at session_at, (SELECT attended_at FROM bookings WHERE person=p.id AND session=p.session_id) attended_at, (SELECT COUNT(*) FROM people r WHERE r.referred_by=p.id AND r.verified_at IS NOT NULL) referrals FROM people p LEFT JOIN sessions s ON s.id=p.session_id ORDER BY p.created_at DESC').all(),
+    people: (now = Date.now()) => sql('SELECT p.*, s.title session_title, s.starts_at session_at, s.ends_at session_end, (SELECT COUNT(*) FROM bookings b JOIN sessions x ON x.id=b.session WHERE b.person=p.id AND x.ends_at<=?) classes, (SELECT COUNT(b.attended_at) FROM bookings b JOIN sessions x ON x.id=b.session WHERE b.person=p.id AND x.ends_at<=?) classes_joined, (SELECT attended_at FROM bookings WHERE person=p.id AND session=p.session_id) attended_at, (SELECT COUNT(*) FROM people r WHERE r.referred_by=p.id AND r.verified_at IS NOT NULL) referrals FROM people p LEFT JOIN sessions s ON s.id=p.session_id ORDER BY p.created_at DESC').all(now, now),
     unmatched: () => sql('SELECT * FROM unmatched ORDER BY at DESC').all(),
     linksDue: () => sql('SELECT * FROM people WHERE verified_at IS NOT NULL AND links_sent_at IS NULL AND links_tries<5').all(),
     linksResult(p, now, err) {
@@ -101,6 +101,12 @@ export function openDb(dir) {
     invitesDue: (now, waited = Infinity) => sql('SELECT p.* FROM bookings b JOIN people p ON p.id=b.person AND p.session_id=b.session JOIN sessions s ON s.id=b.session WHERE b.invited_at IS NULL AND b.tries<5 AND (p.links_sent_at IS NOT NULL OR b.created_at<=?) AND s.starts_at>?').all(waited === Infinity ? -1 : now - waited, now),
     inviteResult(p, now, err) {
       sql('UPDATE bookings SET tries=tries+1, invited_at=? WHERE person=? AND session=?').run(err ? null : now, p.id, p.session_id);
+      sql('UPDATE people SET last_error=? WHERE id=?').run(err || null, p.id);
+    },
+    // After a class: people who opened it (joined) or who were sent the link and didn't. Only for a few hours, so old classes never get a message.
+    followUpsDue: (joined, now) => sql(`SELECT p.*, b.session booked, s.title class_title, s.starts_at class_at FROM bookings b JOIN people p ON p.id=b.person JOIN sessions s ON s.id=b.session WHERE s.ends_at<=? AND s.ends_at>? AND b.followed_at IS NULL AND b.follow_tries<3 AND ${joined ? 'b.attended_at IS NOT NULL' : 'b.attended_at IS NULL AND b.invited_at IS NOT NULL'}`).all(now, now - 3 * 3600e3),
+    followUpResult(p, now, err) {
+      sql('UPDATE bookings SET follow_tries=follow_tries+1, followed_at=? WHERE person=? AND session=?').run(err ? null : now, p.id, p.booked);
       sql('UPDATE people SET last_error=? WHERE id=?').run(err || null, p.id);
     },
     // For each session about to start, only the most recent reminder that is due, so a restart never sends a backlog.

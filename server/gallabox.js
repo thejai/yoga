@@ -15,9 +15,10 @@ export function gallabox(env, fetcher = fetch) {
   }
   return {
     ready, template: env.GALLABOX_REMINDER_TEMPLATE || '', sessionTemplate: env.GALLABOX_SESSION_TEMPLATE || '',
+    reviewTemplate: env.GALLABOX_REVIEW_TEMPLATE || '', missedTemplate: env.GALLABOX_MISSED_TEMPLATE || '',
     text: (p, body) => send(p, { type: 'text', text: { body } }),
-    // when: 'Monday, 5 January, 6:30 pm' for a new session, or '30 minutes' for a reminder
-    fromTemplate: (templateName, p, when, link) => send(p, { type: 'template', template: { templateName, bodyValues: { 1: p.name.split(' ')[0], 2: when, 3: link } } })
+    // {{1}} is their first name; values fill {{2}}, {{3}} and so on. The template must have exactly as many.
+    fromTemplate: (templateName, p, ...values) => send(p, { type: 'template', template: { templateName, bodyValues: Object.fromEntries([p.name.split(' ')[0], ...values].map((v, i) => [i + 1, v])) } })
   };
 }
 
