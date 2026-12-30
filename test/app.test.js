@@ -189,3 +189,18 @@ test('someone who only wrote on WhatsApp is registered by the bot when it sends 
   for (const [i, n] of ['', '{{contact.name}}', '🌸'].entries()) assert.equal((await get(`contact?phone=987654322${i}&name=${encodeURIComponent(n)}`)).name, 'Friend');
   assert.equal((await a.f('/api/bot/contact?phone=9876543219&name=X')).status, 401); assert.equal(a.db.people().length, 4);
 });
+
+test('a session for all users reaches everyone, with every reminder, and keeps their own class', async t => {
+  const a = await app(t, { BOT_KEY: 'bk', GALLABOX_BOT_REPLIES: 'yes', GALLABOX_REVIEW_TEMPLATE: 'rev' }), bot = async q => (await a.f('/api/bot/' + q, { headers: { 'x-bot-key': 'bk' } })).json();
+  const add = (starts, who) => a.admin('/admin/sessions', { title: 'Yoga', trainer: 'Anil', video: starts.includes('18:00') ? 'https://zoom.us/j/1' : 'abcdefghijk', starts, minutes: '60', who }), set = s => { a.c.t = Date.parse(s + ':00+05:30') };
+  const names = () => a.c.sent.map(s => s.recipient.name).sort(), live = async ph => (await a.f('/api/live/' + liveToken(a.db.byPhone(ph)), { method: 'POST' })).json();
+  for (const [n, p, time] of [['Priya', '9876543210', '6:30AM'], ['Ravi', '9876543211', '7:30AM'], ['Mira', '9876543212']]) { await a.reg(n, p); await bot('contact?phone=' + p); if (time) await bot(`choose?phone=${p}&time=${time}`) }
+  await a.reg('Unverified', '9876543213');
+  await add('2030-01-02T06:30', 'everyone'); assert.deepEqual(names(), ['Mira', 'Priya']); a.c.sent.length = 0;
+  await add('2030-01-01T18:00', 'all'); assert.deepEqual(names(), ['Mira', 'Priya', 'Ravi']); assert.match(a.c.sent[0].whatsapp.template.bodyValues[2], /1 January.*6:00/); await a.tick(); assert.equal(a.c.sent.length, 3);
+  assert.match((await bot('contact?phone=9876543210')).session_when, /2 January/); // their own choice still shows first
+  a.c.sent.length = 0; for (const s of ['16:59', '17:00', '17:30', '17:45', '17:55']) { set('2030-01-01T' + s); await a.tick(); await a.tick() }
+  for (const n of ['Mira', 'Priya', 'Ravi']) assert.deepEqual(a.c.sent.filter(s => s.recipient.name === n).map(s => s.whatsapp.template.bodyValues[2]), ['1 hour', '30 minutes', '15 minutes', '5 minutes']);
+  assert.equal((await live('9876543210')).url, 'https://zoom.us/j/1'); a.c.sent.length = 0; set('2030-01-01T19:00'); await a.tick(); assert.deepEqual(names(), ['Priya']);
+  assert.equal((await live('9876543210')).state, 'soon'); a.c.sent.length = 0; set('2030-01-02T06:15'); await a.tick(); assert.deepEqual(names(), ['Mira', 'Priya']); assert.match((await live('9876543210')).url, /youtube/);
+});

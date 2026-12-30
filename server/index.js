@@ -62,7 +62,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (!wa.ready || !base) return;
     // When the Gallabox bot answers VERIFY, this site doesn't. If the bot never asked for a person's links, they get the session message after 2 minutes.
     if (!botReplies) await each(db.linksDue(), p => attempt(() => wa.text(p, welcome(p)), e => db.linksResult(p, now(), e)));
-    if (wa.sessionTemplate) await each(db.invitesDue(now(), botReplies ? 120e3 : undefined), p => attempt(() => wa.fromTemplate(wa.sessionTemplate, p, day(db.session(p.session_id).starts_at), link(p)), e => db.inviteResult(p, now(), e)));
+    if (wa.sessionTemplate) await each(db.invitesDue(now(), botReplies ? 120e3 : undefined), p => attempt(() => wa.fromTemplate(wa.sessionTemplate, p, day(p.class_at), link(p)), e => db.inviteResult(p, now(), e)));
     if (wa.template) await each(db.remindersDue(minutes, now()), r => attempt(() => wa.fromTemplate(wa.template, r.person, left(r.minutes), link(r.person)), e => db.reminderResult(r, now(), e)));
     // After the class: ask those who joined for a review, and invite those who didn't to pick another time
     if (wa.reviewTemplate) await each(db.followUpsDue(true, now()), p => attempt(() => wa.fromTemplate(wa.reviewTemplate, p, p.class_title), e => db.followUpResult(p, now(), e)));
@@ -133,14 +133,14 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       else if (!video) error = bad;
       else if (!(starts_at > now())) error = 'Pick a start time in the future.';
       else if (!(len >= 5 && len <= 600)) error = 'The length must be 5 to 600 minutes.';
-      else db.addSession({ title: (f.title || '').trim().slice(0, 80) || 'Free yoga session', trainer: (f.trainer || '').trim().slice(0, 60), video, starts_at, ends_at: starts_at + len * 60e3 }, now(), f.who === 'everyone');
+      else db.addSession({ title: (f.title || '').trim().slice(0, 80) || 'Free yoga session', trainer: (f.trainer || '').trim().slice(0, 60), video, starts_at, ends_at: starts_at + len * 60e3 }, now(), f.who === 'everyone' || f.who === 'all', f.who === 'all');
       if (!error) { tick(); return to(res, '/admin/sessions') }
     } else if (post) return send(res, 404, 'Not found', 'text/plain');
     if (path === '/admin' || path === '/admin/') return to(res, '/admin/sessions');
     if (path === '/admin/people') return send(res, 200, peoplePage({ clock, people: db.people(now()), now: now(), unmatched: db.unmatched(), base, liveToken }));
     if (!path.startsWith('/admin/sessions')) return send(res, 404, 'Not found', 'text/plain');
     const setup = [!wa.reviewTemplate && 'GALLABOX_REVIEW_TEMPLATE: needed to ask for a review after class', !wa.missedTemplate && 'GALLABOX_MISSED_TEMPLATE: needed to message people who missed their class', !base && 'PUBLIC_URL: your website address', !wa.ready && 'GALLABOX_API_KEY, GALLABOX_API_SECRET and GALLABOX_CHANNEL_ID: needed to send messages', !env.GALLABOX_WEBHOOK_SECRET && 'GALLABOX_WEBHOOK_SECRET: needed to receive VERIFY', !wa.sessionTemplate && 'GALLABOX_SESSION_TEMPLATE: needed to send links when you add a session', !wa.template && 'GALLABOX_REMINDER_TEMPLATE: needed to send reminders'].filter(Boolean);
-    send(res, error ? 400 : 200, sessionsPage({ classUrl, calls, sessions: db.sessions(), setup, error, now: now() }));
+    send(res, error ? 400 : 200, sessionsPage({ verified: db.people(now()).filter(p => p.verified_at).length, reminders: minutes.join(', '), classUrl, calls, sessions: db.sessions(), setup, error, now: now() }));
   }
 
   async function route(req, res) {
@@ -167,9 +167,9 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       // Someone who wrote on WhatsApp without filling in the website form: registered here when the bot also sends their WhatsApp name
       if (!p && ask.name !== undefined) { const n = cleanName(ask.name); p = db.register({ name: /\p{L}/u.test(n) && !/[{}<>]/.test(n) ? n : 'Friend', phone }, now()); joined = true }
       if (!choosing || !p?.verified_at) p = db.verify(phone, '', now()); // they wrote to us from this number, so it is verified
-      const now1 = p && db.session(p.session_id), returning = !choosing && p?.slot != null && (now1 || !db.hadClass(p, now())) ? 'yes' : 'no'; // already picked a time, and that class isn't over
+      const now1 = p && !choosing && (db.session(p.session_id) || db.current(p, now())), returning = !choosing && p?.slot != null && (now1 || !db.hadClass(p, now())) ? 'yes' : 'no'; // already picked a time, and that class isn't over
       if (choosing && p) p = db.choose(p, slot, now());
-      const s = p && db.session(p.session_id);
+      const s = choosing ? p && db.session(p.session_id) : now1;
       note(!p ? 'Worked, but this number isn’t registered on the site.' : joined ? 'Worked, and registered a new person from WhatsApp.' : choosing && !s ? `Worked, but there is no upcoming session at ${clock(slot)}.` : '');
       if (p && botReplies) db.linksResult(p, now());
       return json(res, 200, {
@@ -197,9 +197,9 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (get && /^\/live\/[\w-]+\/?$/.test(path)) return send(res, 200, livePage(), undefined, { 'referrer-policy': 'strict-origin-when-cross-origin' });
     if (post && (m = /^\/api\/live\/([\w-]+)$/.exec(path))) {
       const p = db.byLiveToken(m[1]); if (!p) return json(res, 404, {});
-      const s = db.session(p.session_id), t = now(); if (!s) return json(res, 200, { state: 'none' });
+      const t = now(), s = db.current(p, t, OPEN_EARLY) || db.last(p); if (!s) return json(res, 200, { state: 'none' });
       const state = t >= s.ends_at ? 'ended' : t >= s.starts_at - OPEN_EARLY ? 'live' : 'soon';
-      if (state === 'live') db.attended(p, t);
+      if (state === 'live') db.attended(p, s.id, t);
       return json(res, 200, { state, title: s.title, starts_at: s.starts_at, ...(state === 'live' && { url: classUrl(s.video), platform: platform(classUrl(s.video)) }) });
     }
     if (get && path === '/') return file(req, res, '/index.html');

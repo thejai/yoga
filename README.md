@@ -14,7 +14,7 @@ Then open http://localhost:3000, and http://localhost:3000/admin (password `test
 1. Someone enters their name and number. They are saved with an internal ID such as `PRIYA-4821`, and WhatsApp opens with "VERIFY" typed.
 2. Gallabox passes the message to `/webhooks/gallabox`. The sender's number is matched to the registration and marked verified.
 3. They get a class link (`/live/PRIYA-4821-<private code>`) and a referral link (`/r/PRIYA-4821`).
-4. When you add a session in the admin, each verified person without one gets the time and their own class link. You can include people from past sessions too.
+4. When you add a session in the admin, each verified person without one gets the time and their own class link. **All users** books every verified person into it, whatever time they chose, and they keep any class they already have. The other option sends it only to people who chose that time or haven't chosen one.
 5. Reminders go out 60, 30, 15 and 5 minutes before their session.
 6. From 15 minutes before the start, the class link sends people on to that session's YouTube, Zoom, Google Meet or other https link. Before that it shows the start time and moves on by itself.
 7. A referral counts when the invited friend has verified. Each phone number counts once.
