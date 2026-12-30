@@ -80,6 +80,7 @@ export function openDb(dir) {
       sql('UPDATE bookings SET invited_at=NULL, tries=0 WHERE session=?').run(id);
       sql('UPDATE people SET links_tries=0 WHERE session_id=? AND links_sent_at IS NULL').run(id);
     },
+    hadClass: (p, now) => !!sql('SELECT 1 FROM bookings b JOIN sessions s ON s.id=b.session WHERE b.person=? AND s.ends_at<=?').get(p.id, now),
     wasInvited: p => !!(p.session_id && sql('SELECT 1 FROM bookings WHERE person=? AND session=? AND invited_at IS NOT NULL').get(p.id, p.session_id)),
     setVideo: (id, video) => sql('UPDATE sessions SET video=? WHERE id=?').run(video, id),
     deleteSession(id, now = Date.now()) { sql('DELETE FROM sessions WHERE id=?').run(id); assign(now) },

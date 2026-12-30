@@ -143,3 +143,12 @@ test('the admin shows why a bot call failed', async t => {
   for (const x of ['not the same as BOT_KEY', 'the bot sent nothing', 'c1905ad3', 'registered on the site']) assert.ok(h.includes(x), x);
   assert.ok(!h.includes('secret-guess') && !h.includes('<b>c1905'));
 });
+
+test('the bot remembers a chosen time before its session is added', async t => {
+  const a = await app(t, { BOT_KEY: 'bk', GALLABOX_BOT_REPLIES: 'yes' }), get = async p => (await a.f('/api/bot/' + p, { headers: { 'x-bot-key': 'bk' } })).json(), me = () => get('contact?phone=9876543210');
+  await a.reg('Priya', '9876543210'); assert.equal((await me()).returning, 'no'); await get('choose?phone=9876543210&time=6:30AM');
+  let d = await me(); assert.equal(d.returning, 'yes'); assert.equal(d.session_when, '6:30 am, date coming soon');
+  await a.admin('/admin/sessions', { title: 'Yoga', trainer: 'Anil', video: 'abcdefghijk', starts: '2030-01-02T06:30', minutes: '60', who: 'new' });
+  d = await me(); assert.equal(d.returning, 'yes'); assert.equal(d.trainer, 'Anil');
+  a.c.t = Date.parse('2030-01-02T08:00:00+05:30'); assert.equal((await me()).returning, 'no');
+});

@@ -151,7 +151,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       if (choosing && slot < 0) { note(`Time: the bot sent ${got(ask.time)}. It should be like 6:30AM.`); return json(res, 400, { error: 'time' }) }
       let p = db.byPhone(phone);
       if (!choosing || !p?.verified_at) p = db.verify(phone, '', now()); // they wrote to us from this number, so it is verified
-      const now1 = p && db.session(p.session_id), returning = !choosing && p?.slot != null && now1 ? 'yes' : 'no'; // already picked a class that isn't over
+      const now1 = p && db.session(p.session_id), returning = !choosing && p?.slot != null && (now1 || !db.hadClass(p, now())) ? 'yes' : 'no'; // already picked a time, and that class isn't over
       if (choosing && p) p = db.choose(p, slot, now());
       const s = p && db.session(p.session_id);
       note(!p ? 'Worked, but this number isn’t registered on the site.' : choosing && !s ? `Worked, but there is no upcoming session at ${clock(slot)}.` : '');
