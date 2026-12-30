@@ -62,6 +62,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
   }
 
   // ---------- http ----------
+  const calls = []; // the bot's latest calls, for the admin page. Kept in memory only.
   const hits = new Map();
   const limited = (key, max) => { const t = now(), h = hits.get(key); if (hits.size > 10000) hits.clear(); if (!h || t - h.t > 600e3) { hits.set(key, { t, n: 1 }); return false } return ++h.n > max };
   const ip = req => req.headers['x-real-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
@@ -125,7 +126,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (path === '/admin/people') return send(res, 200, peoplePage({ clock, people: db.people(), unmatched: db.unmatched(), base, liveToken }));
     if (!path.startsWith('/admin/sessions')) return send(res, 404, 'Not found', 'text/plain');
     const setup = [!base && 'PUBLIC_URL: your website address', !wa.ready && 'GALLABOX_API_KEY, GALLABOX_API_SECRET and GALLABOX_CHANNEL_ID: needed to send messages', !env.GALLABOX_WEBHOOK_SECRET && 'GALLABOX_WEBHOOK_SECRET: needed to receive VERIFY', !wa.sessionTemplate && 'GALLABOX_SESSION_TEMPLATE: needed to send links when you add a session', !wa.template && 'GALLABOX_REMINDER_TEMPLATE: needed to send reminders'].filter(Boolean);
-    send(res, error ? 400 : 200, sessionsPage({ sessions: db.sessions(), setup, error, now: now() }));
+    send(res, error ? 400 : 200, sessionsPage({ calls, sessions: db.sessions(), setup, error, now: now() }));
   }
 
   async function route(req, res) {
@@ -142,15 +143,18 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     // The Gallabox bot asks for the links and session of the person it is talking to.
     // /choose also takes the class time they picked, and moves them to the next session at that time.
     if ((path === '/api/bot/contact' || path === '/api/bot/choose') && (get || post)) {
-      if (!env.BOT_KEY || !timingSafeEqual(hash(String(req.headers['x-bot-key'] || '')), hash(env.BOT_KEY))) return json(res, 401, { error: 'key' });
+      const step = path.endsWith('choose') ? 'API call 2 (choose)' : 'API call 1 (contact)', note = problem => { calls.unshift({ at: now(), step, problem }); calls.length = Math.min(calls.length, 8) };
+      const got = v => v ? `“${String(v).slice(0, 60)}”` : 'nothing';
+      if (!env.BOT_KEY || !timingSafeEqual(hash(String(req.headers['x-bot-key'] || '')), hash(env.BOT_KEY))) { note(!env.BOT_KEY ? 'BOT_KEY is not set on the host.' : req.headers['x-bot-key'] ? 'The x-bot-key header is not the same as BOT_KEY.' : 'The x-bot-key header is missing.'); return json(res, 401, { error: 'key' }) }
       const ask = post ? parse(await read(req)) ?? {} : Object.fromEntries(new URL(req.url, 'http://x').searchParams), phone = mobile(ask.phone), choosing = path.endsWith('choose'), slot = slotOf(ask.time);
-      if (!phone) return json(res, 400, { error: 'phone' });
-      if (choosing && slot < 0) return json(res, 400, { error: 'time' });
+      if (!phone) { note(`Phone: the bot sent ${got(ask.phone)}, which isn’t an Indian mobile number.`); return json(res, 400, { error: 'phone' }) }
+      if (choosing && slot < 0) { note(`Time: the bot sent ${got(ask.time)}. It should be like 6:30AM.`); return json(res, 400, { error: 'time' }) }
       let p = db.byPhone(phone);
       if (!choosing || !p?.verified_at) p = db.verify(phone, '', now()); // they wrote to us from this number, so it is verified
       const now1 = p && db.session(p.session_id), returning = !choosing && p?.slot != null && now1 ? 'yes' : 'no'; // already picked a class that isn't over
       if (choosing && p) p = db.choose(p, slot, now());
       const s = p && db.session(p.session_id);
+      note(!p ? 'Worked, but this number isn’t registered on the site.' : choosing && !s ? `Worked, but there is no upcoming session at ${clock(slot)}.` : '');
       if (p && botReplies) db.linksResult(p, now());
       return json(res, 200, {
         registered: p ? 'yes' : 'no', returning, name: p ? p.name.split(' ')[0] : 'there',

@@ -135,3 +135,11 @@ test('the bot can tell who already picked a class', async t => {
   assert.equal((await me()).returning, 'no'); assert.equal((await me()).returning, 'no'); await get('choose?phone=9876543210&time=5:00%20PM'); assert.equal((await me()).returning, 'yes');
   a.c.t = Date.parse('2030-01-01T19:00:00+05:30'); assert.equal((await me()).returning, 'no'); await add('2030-01-02T17:00'); assert.match((await me()).session_when, /2 January/);
 });
+
+test('the admin shows why a bot call failed', async t => {
+  const a = await app(t, { BOT_KEY: 'bk' }), call = (q, key = 'bk') => a.f('/api/bot/choose?' + q, { headers: { 'x-bot-key': key } });
+  await call('phone=9876543210&time=6:30AM', 'secret-guess'); await call('phone=&time=6:30AM'); await call('phone=9876543210&time=<b>c1905ad3'); await call('phone=9876543210&time=6:30AM');
+  const h = await (await a.admin('/admin/sessions')).text();
+  for (const x of ['not the same as BOT_KEY', 'the bot sent nothing', 'c1905ad3', 'registered on the site']) assert.ok(h.includes(x), x);
+  assert.ok(!h.includes('secret-guess') && !h.includes('<b>c1905'));
+});
