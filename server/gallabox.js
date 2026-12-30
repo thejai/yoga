@@ -14,9 +14,10 @@ export function gallabox(env, fetcher = fetch) {
     if (!r.ok) throw new Error(`Gallabox ${r.status}: ${(await r.text()).slice(0, 200)}`);
   }
   return {
-    ready, template: env.GALLABOX_REMINDER_TEMPLATE || '',
+    ready, template: env.GALLABOX_REMINDER_TEMPLATE || '', sessionTemplate: env.GALLABOX_SESSION_TEMPLATE || '',
     text: (p, body) => send(p, { type: 'text', text: { body } }),
-    reminder: (p, left, link) => send(p, { type: 'template', template: { templateName: env.GALLABOX_REMINDER_TEMPLATE, bodyValues: { 1: p.name.split(' ')[0], 2: left, 3: link } } })
+    // when: 'Monday, 5 January, 6:30 pm' for a new session, or '30 minutes' for a reminder
+    fromTemplate: (templateName, p, when, link) => send(p, { type: 'template', template: { templateName, bodyValues: { 1: p.name.split(' ')[0], 2: when, 3: link } } })
   };
 }
 

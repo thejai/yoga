@@ -1,12 +1,12 @@
 import { createServer } from 'node:http';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { gallabox, incoming, signed } from './gallabox.js';
-import { adminPage, livePage } from './pages.js';
+import { livePage, loginPage, peoplePage, sessionsPage } from './pages.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.mp4': 'video/mp4' };
@@ -16,6 +16,7 @@ const OPEN_EARLY = 15 * 60e3; // the class page shows the video this long before
 export const mobile = v => { let d = String(v ?? '').replace(/\D/g, ''); if (d.length === 12 && d.startsWith('91')) d = d.slice(2); else if (d.length === 11 && d[0] === '0') d = d.slice(1); return /^[6-9]\d{9}$/.test(d) ? d : '' };
 export const youtubeId = v => /^[\w-]{11}$/.test(v) ? v : /(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|live\/|embed\/|shorts\/))([\w-]{11})(?![\w-])/.exec(v)?.[1] || '';
 export const liveToken = p => `${p.id}-${p.live_key}`;
+const day = t => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 const left = m => m % 60 ? `${m} minutes` : m === 60 ? '1 hour' : `${m / 60} hours`;
 
 export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
@@ -24,15 +25,17 @@ export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
   const parsed = (env.REMINDER_MINUTES || '60,30,15,5').split(',').map(Number).filter(n => n > 0), minutes = parsed.length ? parsed : [60, 30, 15, 5];
 
   // ---------- messages ----------
-  const welcome = p => `Hi ${p.name.split(' ')[0]}, your number is verified ✅\n\nYour class link (just for you):\n${base}/live/${liveToken(p)}\n\nInvite friends with this link:\n${base}/r/${p.id}`;
+  const link = p => `${base}/live/${liveToken(p)}`;
+  const welcome = p => { const s = db.session(p.session_id); return `Hi ${p.name.split(' ')[0]}, your number is verified ✅\n\n${s ? `Your free session: ${day(s.starts_at)}` : 'We’ll send you the time of your free session here.'}\n\nYour class link (just for you):\n${link(p)}\n\nInvite friends with this link:\n${base}/r/${p.id}` };
   const each = async (list, fn) => { const it = list.values(); await Promise.all(Array.from({ length: 5 }, async () => { for (const x of it) await fn(x) })) };
   const attempt = async (fn, done) => { try { await fn(); done() } catch (e) { console.error('Send failed:', e.message); done(e.message) } };
   let running = null, again = false;
   async function work() {
     db.assign(now());
     if (!wa.ready || !base) return;
-    await each(db.linksDue(), p => attempt(() => wa.text(p, welcome(p)), e => db.linksResult(p.id, now(), e)));
-    if (wa.template) await each(db.remindersDue(minutes, now()), r => attempt(() => wa.reminder(r.person, left(r.minutes), `${base}/live/${liveToken(r.person)}`), e => db.reminderResult(r, now(), e)));
+    await each(db.linksDue(), p => attempt(() => wa.text(p, welcome(p)), e => db.linksResult(p, now(), e)));
+    if (wa.sessionTemplate) await each(db.invitesDue(now()), p => attempt(() => wa.fromTemplate(wa.sessionTemplate, p, day(db.session(p.session_id).starts_at), link(p)), e => db.inviteResult(p, now(), e)));
+    if (wa.template) await each(db.remindersDue(minutes, now()), r => attempt(() => wa.fromTemplate(wa.template, r.person, left(r.minutes), link(r.person)), e => db.reminderResult(r, now(), e)));
   }
   // Never two runs at once, so nothing is sent twice
   function tick() {
@@ -49,7 +52,6 @@ export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
   const json = (res, code, o) => send(res, code, JSON.stringify(o), 'application/json');
   const parse = raw => { try { return JSON.parse(raw) } catch { return null } };
   const hash = s => createHash('sha256').update(s).digest();
-  const isAdmin = req => { const m = /^Basic (.+)$/.exec(req.headers.authorization || ''); if (!m || !env.ADMIN_PASSWORD) return false; const c = Buffer.from(m[1], 'base64').toString(); return timingSafeEqual(hash(c.slice(c.indexOf(':') + 1)), hash(env.ADMIN_PASSWORD)) };
 
   async function file(req, res, path) {
     const full = join(ROOT, path), s = await stat(full).catch(() => null);
@@ -64,26 +66,47 @@ export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
     createReadStream(full, { start, end }).on('error', () => res.destroy()).pipe(res);
   }
 
+  // Login cookie: expiry time plus a signature made from the password, so changing the password logs everyone out
+  const sign = exp => createHmac('sha256', hash('alder-admin:' + env.ADMIN_PASSWORD)).update(String(exp)).digest('base64url');
+  const same = (a, b) => timingSafeEqual(hash(a), hash(b));
+  const isAdmin = req => { const m = /(?:^|;\s*)admin=(\d+)\.([\w-]+)/.exec(req.headers.cookie || ''); return !!m && +m[1] > now() && same(m[2], sign(m[1])) };
+  const cookie = (v, age) => ({ 'set-cookie': `admin=${v}; Path=/admin; Max-Age=${age}; HttpOnly; SameSite=Strict${base.startsWith('https') ? '; Secure' : ''}` });
+  const to = (res, location, extra) => send(res, 303, '', 'text/plain', { location, ...extra });
+
   async function admin(req, res, path) {
+    res.setHeader('x-frame-options', 'DENY');
     if (!env.ADMIN_PASSWORD) return send(res, 503, 'Set ADMIN_PASSWORD to use this page.', 'text/plain');
-    if (!isAdmin(req)) { if (req.headers.authorization && limited('admin:' + ip(req), 20)) return send(res, 429, 'Too many tries. Wait 10 minutes.', 'text/plain'); return send(res, 401, 'Password needed', 'text/plain', { 'www-authenticate': 'Basic realm="Alder admin", charset="UTF-8"' }) }
-    let error = '';
-    if (req.method === 'POST') {
+    const post = req.method === 'POST'; let f = {}, error = '';
+    if (post) {
       if (!URL.canParse(req.headers.origin || '') || new URL(req.headers.origin).host !== req.headers.host) return send(res, 403, 'Refused', 'text/plain');
-      const f = Object.fromEntries(new URLSearchParams((await read(req)).toString()));
-      if (path === '/admin/sessions') {
-        const video = youtubeId((f.video || '').trim()), starts_at = Date.parse(f.starts + ':00+05:30'), len = +f.minutes;
-        if (!video) error = 'That YouTube link isn’t recognised. Use the link of the video or live stream itself, not the channel.';
-        else if (!(starts_at > now())) error = 'Pick a start time in the future.';
-        else if (!(len >= 5 && len <= 600)) error = 'The length must be 5 to 600 minutes.';
-        else db.addSession({ title: (f.title || '').trim().slice(0, 80) || 'Free yoga session', video, starts_at, ends_at: starts_at + len * 60e3 }, now());
-      } else if (path === '/admin/sessions/delete') db.deleteSession(+f.id, now());
-      else if (path === '/admin/people/delete') db.deletePerson(f.id || '');
-      else return send(res, 404, 'Not found', 'text/plain');
-      if (!error) return send(res, 303, '', 'text/plain', { location: '/admin' });
-    } else if (path !== '/admin') return send(res, 404, 'Not found', 'text/plain');
-    const setup = [!base && 'PUBLIC_URL: your website address', !wa.ready && 'GALLABOX_API_KEY, GALLABOX_API_SECRET and GALLABOX_CHANNEL_ID: needed to send messages', !env.GALLABOX_WEBHOOK_SECRET && 'GALLABOX_WEBHOOK_SECRET: needed to receive “verify”', !wa.template && 'GALLABOX_REMINDER_TEMPLATE: needed to send reminders'].filter(Boolean);
-    send(res, error ? 400 : 200, adminPage({ people: db.people(), sessions: db.sessions(), unmatched: db.unmatched(), setup, error }));
+      f = Object.fromEntries(new URLSearchParams((await read(req)).toString()));
+    }
+    if (path === '/admin/login') {
+      if (!post) return isAdmin(req) ? to(res, '/admin/sessions') : send(res, 200, loginPage());
+      if (limited('login:' + ip(req), 10)) return send(res, 429, loginPage('Too many tries. Wait 10 minutes and try again.'));
+      if (!same(f.password || '', env.ADMIN_PASSWORD)) return send(res, 401, loginPage('That password isn’t right.'));
+      hits.delete('login:' + ip(req)); const exp = now() + 7 * 864e5;
+      return to(res, '/admin/sessions', cookie(`${exp}.${sign(exp)}`, 7 * 86400));
+    }
+    if (!isAdmin(req)) return to(res, '/admin/login');
+    if (post && path === '/admin/logout') return to(res, '/admin/login', cookie('', 0));
+    if (post && path === '/admin/people/delete') { db.deletePerson(f.id || ''); return to(res, '/admin/people') }
+    if (post && path.startsWith('/admin/sessions')) {
+      const video = youtubeId((f.video || '').trim()), starts_at = Date.parse(f.starts + ':00+05:30'), len = +f.minutes, bad = 'That YouTube link isn’t recognised. Use the link of the video or live stream itself, not the channel.';
+      if (path === '/admin/sessions/delete') db.deleteSession(+f.id, now());
+      else if (path === '/admin/sessions/video') { if (video) db.setVideo(+f.id, video); else error = bad }
+      else if (path !== '/admin/sessions') return send(res, 404, 'Not found', 'text/plain');
+      else if (!video) error = bad;
+      else if (!(starts_at > now())) error = 'Pick a start time in the future.';
+      else if (!(len >= 5 && len <= 600)) error = 'The length must be 5 to 600 minutes.';
+      else db.addSession({ title: (f.title || '').trim().slice(0, 80) || 'Free yoga session', video, starts_at, ends_at: starts_at + len * 60e3 }, now(), f.who === 'everyone');
+      if (!error) { tick(); return to(res, '/admin/sessions') }
+    } else if (post) return send(res, 404, 'Not found', 'text/plain');
+    if (path === '/admin' || path === '/admin/') return to(res, '/admin/sessions');
+    if (path === '/admin/people') return send(res, 200, peoplePage({ people: db.people(), unmatched: db.unmatched(), base, liveToken }));
+    if (!path.startsWith('/admin/sessions')) return send(res, 404, 'Not found', 'text/plain');
+    const setup = [!base && 'PUBLIC_URL: your website address', !wa.ready && 'GALLABOX_API_KEY, GALLABOX_API_SECRET and GALLABOX_CHANNEL_ID: needed to send messages', !env.GALLABOX_WEBHOOK_SECRET && 'GALLABOX_WEBHOOK_SECRET: needed to receive VERIFY', !wa.sessionTemplate && 'GALLABOX_SESSION_TEMPLATE: needed to send links when you add a session', !wa.template && 'GALLABOX_REMINDER_TEMPLATE: needed to send reminders'].filter(Boolean);
+    send(res, error ? 400 : 200, sessionsPage({ sessions: db.sessions(), setup, error }));
   }
 
   async function route(req, res) {
@@ -117,7 +140,7 @@ export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
       const p = db.byLiveToken(m[1]); if (!p) return json(res, 404, {});
       const s = db.session(p.session_id), t = now(); if (!s) return json(res, 200, { state: 'none' });
       const state = t >= s.ends_at ? 'ended' : t >= s.starts_at - OPEN_EARLY ? 'live' : 'soon';
-      if (state === 'live') db.attended(p.id, t);
+      if (state === 'live') db.attended(p, t);
       return json(res, 200, { state, title: s.title, starts_at: s.starts_at, ...(state === 'live' && { video: s.video }) });
     }
     if (get && path === '/') return file(req, res, '/index.html');
