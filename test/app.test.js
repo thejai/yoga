@@ -113,7 +113,7 @@ test('people choose a class time in the bot', async t => {
 test('a database from the first release still opens', async () => {
   const { mkdtempSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path'), { openDb } = await import('../server/db.js');
   const dir = mkdtempSync(join(tmpdir(), 'alder-')); let db = openDb(dir); db.register({ name: 'Priya', phone: '9876543210' });
-  db.raw.exec('ALTER TABLE people DROP COLUMN slot; ALTER TABLE sessions DROP COLUMN trainer; ALTER TABLE bookings DROP COLUMN followed_at; ALTER TABLE bookings DROP COLUMN follow_tries'); db.raw.close();
+  db.raw.exec('ALTER TABLE people DROP COLUMN slot; ALTER TABLE sessions DROP COLUMN trainer; ALTER TABLE bookings DROP COLUMN followed_at; ALTER TABLE bookings DROP COLUMN follow_tries; ALTER TABLE people DROP COLUMN wrote_at; DROP TABLE sends; DROP TABLE messages'); db.raw.close();
   db = openDb(dir); assert.equal(db.byPhone('9876543210').slot, null); db.raw.close(); openDb(dir).raw.close();
 });
 
@@ -203,4 +203,20 @@ test('a session for all users reaches everyone, with every reminder, and keeps t
   for (const n of ['Mira', 'Priya', 'Ravi']) assert.deepEqual(a.c.sent.filter(s => s.recipient.name === n).map(s => s.whatsapp.template.bodyValues[2]), ['1 hour', '30 minutes', '15 minutes', '5 minutes']);
   assert.equal((await live('9876543210')).url, 'https://zoom.us/j/1'); a.c.sent.length = 0; set('2030-01-01T19:00'); await a.tick(); assert.deepEqual(names(), ['Priya']);
   assert.equal((await live('9876543210')).state, 'soon'); a.c.sent.length = 0; set('2030-01-02T06:15'); await a.tick(); assert.deepEqual(names(), ['Mira', 'Priya']); assert.match((await live('9876543210')).url, /youtube/);
+});
+
+test('messages written in the admin: text within 24 hours, templates to everyone, never twice', async t => {
+  const a = await app(t), page = async () => (await a.admin('/admin/messages')).text(), save = (o) => a.admin('/admin/messages', { name: 'Hello', ...o }), go = o => a.admin('/admin/messages/send', { batch: 'batch-0001', ...o });
+  for (const [n, p] of [['Priya Shah', '9876543210'], ['Ravi', '9876543211']]) { await a.reg(n, p); await a.hook('91' + p) } await a.reg('Unverified', '9876543212');
+  assert.equal((await a.f('/admin/messages')).status, 303); assert.equal((await save({ body: 'Hi {nam}' })).status, 400); assert.equal((await save({ body: 'x'.repeat(1025) })).status, 400);
+  assert.equal((await save({ body: 'Hi {name}, <b>{referral_link}</b> {name}!' })).status, 303); assert.ok(!(await page()).includes('<b>{referral'));
+  a.c.t += 23 * 60 * MIN; await a.hook('919876543211', 'hello'); a.c.t += 2 * 60 * MIN; a.c.sent.length = 0; // only Ravi wrote in the last 24 hours
+  const r = await go({ id: '1', who: 'all' }); assert.match(r.headers.get('location'), /sent=1&skipped=1/); assert.equal(a.c.sent.length, 1);
+  assert.equal(a.c.sent[0].whatsapp.text.body, `Hi Ravi, <b>https://alder.test/r/${a.db.byPhone('9876543211').id}</b> Ravi!`);
+  await go({ id: '1', who: 'all' }); assert.equal(a.c.sent.length, 1); assert.equal((await go({ id: '1', who: 'one', phone: '98765 43210', batch: 'batch-0002' })).status, 400);
+  await save({ id: '1', body: 'Hi {name}, {referral_link} {name}!', template: 'hello_all' }); a.c.sent.length = 0; await go({ id: '1', who: 'all', batch: 'batch-0003' }); assert.equal(a.c.sent.length, 2);
+  const w = a.c.sent.find(s => s.recipient.name === 'Priya Shah').whatsapp.template; assert.deepEqual(w, { templateName: 'hello_all', bodyValues: { 1: 'Priya', 2: `https://alder.test/r/${a.db.byPhone('9876543210').id}` } });
+  a.c.sent.length = 0; assert.equal((await go({ id: '1', who: 'joined', batch: 'batch-0004' })).status, 400); await go({ id: '1', who: 'one', phone: '+91 98765 43210', batch: 'batch-0005' }); assert.equal(a.c.sent.length, 1);
+  a.c.fail = true; await go({ id: '1', who: 'never', batch: 'batch-0006' }); await a.tick(); await a.tick(); a.c.fail = false; a.c.sent.length = 0; await a.tick(); assert.equal(a.c.sent.length, 0); assert.match(await page(), /class="bad">2</);
+  await a.admin('/admin/messages/delete', { id: '1' }); assert.match(await page(), /No messages yet/);
 });

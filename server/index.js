@@ -1,12 +1,12 @@
 import { createServer } from 'node:http';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { gallabox, incoming, signed } from './gallabox.js';
-import { livePage, loginPage, peoplePage, sessionsPage } from './pages.js';
+import { livePage, loginPage, messagesPage, peoplePage, sessionsPage } from './pages.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.mp4': 'video/mp4' };
@@ -56,6 +56,11 @@ ${base}/r/${p.id}
 Take a deep breath, smile, and see you on the mat 🌸` };
   const each = async (list, fn) => { const it = list.values(); await Promise.all(Array.from({ length: 5 }, async () => { for (const x of it) await fn(x) })) };
   const attempt = async (fn, done) => { try { await fn(); done() } catch (e) { console.error('Send failed:', e.message); done(e.message) } };
+  // What the admin can put in a message, for one person
+  const DAY = 864e5, SLOTS = ['name', 'class_time', 'teacher', 'class_link', 'referral_link'], slotsIn = body => [...new Set([...body.matchAll(/\{(\w+)\}/g)].map(m => m[1]))];
+  const valuesFor = p => { const s = db.current(p, now()); return { name: p.name.split(' ')[0], class_time: s ? day(s.starts_at) : 'a date we’ll share soon', teacher: s?.trainer || 'your teacher', class_link: link(p), referral_link: `${base}/r/${p.id}` } };
+  const sendOne = p => { const v = valuesFor(p); return p.template ? wa.filled(p.template, p, slotsIn(p.body).map(k => v[k])) : wa.text(p, p.body.replace(/\{(\w+)\}/g, (all, k) => v[k] ?? all)) };
+  const canText = p => p.wrote_at > now() - DAY;
   let running = null, again = false;
   async function work() {
     db.assign(now());
@@ -64,6 +69,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (!botReplies) await each(db.linksDue(), p => attempt(() => wa.text(p, welcome(p)), e => db.linksResult(p, now(), e)));
     if (wa.sessionTemplate) await each(db.invitesDue(now(), botReplies ? 120e3 : undefined), p => attempt(() => wa.fromTemplate(wa.sessionTemplate, p, day(p.class_at), link(p)), e => db.inviteResult(p, now(), e)));
     if (wa.template) await each(db.remindersDue(minutes, now()), r => attempt(() => wa.fromTemplate(wa.template, r.person, left(r.minutes), link(r.person)), e => db.reminderResult(r, now(), e)));
+    await each(db.sendsDue(now()), p => attempt(() => sendOne(p), e => db.sendResult(p, now(), e)));
     // After the class: ask those who joined for a review, and invite those who didn't to pick another time
     if (wa.reviewTemplate) await each(db.followUpsDue(true, now()), p => attempt(() => wa.fromTemplate(wa.reviewTemplate, p, p.class_title), e => db.followUpResult(p, now(), e)));
     if (wa.missedTemplate) await each(db.followUpsDue(false, now()), p => attempt(() => wa.fromTemplate(wa.missedTemplate, p, day(p.class_at)), e => db.followUpResult(p, now(), e)));
@@ -123,6 +129,34 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (!isAdmin(req)) return to(res, '/admin/login');
     if (post && path === '/admin/logout') return to(res, '/admin/login', cookie('', 0));
     if (post && path === '/admin/people/delete') { db.deletePerson(f.id || ''); return to(res, '/admin/people') }
+    if (path === '/admin/messages' || path.startsWith('/admin/messages/')) {
+      const q = new URL(req.url, 'http://x').searchParams; let draft = null, done = '';
+      if (post && path === '/admin/messages/delete') { db.deleteMessage(+f.id); return to(res, '/admin/messages') }
+      if (post && path === '/admin/messages/send') {
+        const m = db.message(+f.id), who = f.who === 'one' ? 'p:' + mobile(f.phone) : f.who || '';
+        const all = m ? db.audience(who, now()) : [], ok = m?.template ? all : all.filter(canText);
+        if (!m) error = 'That message no longer exists.';
+        else if (!wa.ready || !base) error = 'Sending isn’t set up yet. See the list on the Sessions page.';
+        else if (!all.length) error = f.who === 'one' ? 'That number isn’t a verified user.' : 'There is nobody in that group yet.';
+        else if (!ok.length) error = 'Nobody in that group has written to you in the last 24 hours, so WhatsApp won’t accept ordinary text. Get this message approved as a template in Gallabox, then add the template name here.';
+        else if (!/^[\w-]{8,40}$/.test(f.batch || '')) error = 'Please try again.';
+        else { db.queue(f.batch, m, ok, now()); tick(); return to(res, `/admin/messages?sent=${ok.length}&skipped=${all.length - ok.length}`) }
+      } else if (post && path === '/admin/messages') {
+        draft = { id: +f.id || 0, name: (f.name || '').trim().slice(0, 60), body: (f.body || '').replace(/\r\n?/g, '\n').trim(), template: (f.template || '').trim() };
+        const odd = slotsIn(draft.body).find(k => !SLOTS.includes(k));
+        if (!draft.name || !draft.body) error = 'Add a name and a message.';
+        else if (draft.body.length > 1024) error = 'WhatsApp allows up to 1024 characters.';
+        else if (odd) error = `{${odd}} isn’t something we can fill in. Use the buttons above the message.`;
+        else if (draft.template && !/^[\w-]{1,100}$/.test(draft.template)) error = 'The template name can only have letters, numbers and underscores, exactly as in Gallabox.';
+        else { db.saveMessage(draft, now()); return to(res, '/admin/messages?saved=1') }
+      } else if (post || path !== '/admin/messages') return send(res, 404, 'Not found', 'text/plain');
+      else if (q.has('sent')) done = `Sending to ${+q.get('sent') || 0} ${q.get('sent') === '1' ? 'person' : 'people'}.${+q.get('skipped') ? ` ${+q.get('skipped')} skipped: they haven’t written in the last 24 hours, so they need an approved template.` : ''}`;
+      else if (q.has('saved')) done = 'Saved.';
+      draft ??= db.message(+q.get('edit')) || null;
+      const count = who => { const l = db.audience(who, now()); return { n: l.length, text: l.filter(canText).length } };
+      const groups = [['all', 'All users'], ['joined', 'People who joined a class'], ['never', 'People who haven’t joined a class yet'], ...db.sessions().slice(0, 12).map(s => ['s:' + s.id, `${s.title}, ${day(s.starts_at)}`])].map(([v, t]) => ({ v, t, ...count(v) }));
+      return send(res, error ? 400 : 200, messagesPage({ messages: db.messages(), draft, error, done, groups, base, batch: randomBytes(12).toString('hex') }));
+    }
     if (post && path.startsWith('/admin/sessions')) {
       let video = classUrl((f.video || '').trim()); const own = video && base && new URL(video).host === new URL(base).host; if (own) video = '';
       const starts_at = Date.parse(f.starts + ':00+05:30'), len = +f.minutes, bad = 'That class link can’t be used. Paste the full https link of the video, live stream or meeting itself, not a channel or an Alder link.';
@@ -168,6 +202,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       if (!p && ask.name !== undefined) { const n = cleanName(ask.name); p = db.register({ name: /\p{L}/u.test(n) && !/[{}<>]/.test(n) ? n : 'Friend', phone }, now()); joined = true }
       if (!choosing || !p?.verified_at) p = db.verify(phone, '', now()); // they wrote to us from this number, so it is verified
       const now1 = p && !choosing && (db.session(p.session_id) || db.current(p, now())), returning = !choosing && p?.slot != null && (now1 || !db.hadClass(p, now())) ? 'yes' : 'no'; // already picked a time, and that class isn't over
+      if (p) db.wrote(phone, now());
       if (choosing && p) p = db.choose(p, slot, now());
       const s = choosing ? p && db.session(p.session_id) : now1;
       note(!p ? 'Worked, but this number isn’t registered on the site.' : joined ? 'Worked, and registered a new person from WhatsApp.' : choosing && !s ? `Worked, but there is no upcoming session at ${clock(slot)}.` : '');
@@ -186,7 +221,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       if (!event || /^message\.received$/i.test(event)) {
         const body = parse(raw), msg = incoming(body);
         if (!msg.phone) console.warn('Webhook without a sender we can read. Fields:', Object.keys(body ?? {}).join(', '));
-        else if (/^[^\p{L}\p{N}]*verify[^\p{L}\p{N}]*$/iu.test(msg.text || '')) { db.verify(mobile(msg.phone) || msg.phone.replace(/\D/g, ''), msg.name, now()); tick() }
+        else if (db.wrote(mobile(msg.phone), now()), /^[^\p{L}\p{N}]*verify[^\p{L}\p{N}]*$/iu.test(msg.text || '')) { db.verify(mobile(msg.phone) || msg.phone.replace(/\D/g, ''), msg.name, now()); tick() }
       }
       return json(res, 200, { ok: true });
     }

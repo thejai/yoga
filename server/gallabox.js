@@ -18,7 +18,9 @@ export function gallabox(env, fetcher = fetch) {
     reviewTemplate: env.GALLABOX_REVIEW_TEMPLATE || '', missedTemplate: env.GALLABOX_MISSED_TEMPLATE || '',
     text: (p, body) => send(p, { type: 'text', text: { body } }),
     // {{1}} is their first name; values fill {{2}}, {{3}} and so on. The template must have exactly as many.
-    fromTemplate: (templateName, p, ...values) => send(p, { type: 'template', template: { templateName, bodyValues: Object.fromEntries([p.name.split(' ')[0], ...values].map((v, i) => [i + 1, v])) } })
+    fromTemplate(templateName, p, ...values) { return this.filled(templateName, p, [p.name.split(' ')[0], ...values]) },
+    // values fill {{1}}, {{2}} and so on
+    filled: (templateName, p, values) => send(p, { type: 'template', template: { templateName, bodyValues: Object.fromEntries(values.map((v, i) => [i + 1, v])) } })
   };
 }
 

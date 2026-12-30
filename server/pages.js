@@ -38,13 +38,15 @@ label{display:grid;gap:6px;font-weight:600;font-size:14px}input,select{font:inhe
 .ln{display:flex;gap:8px}.ln input{height:34px;width:250px;font-size:13px}.tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:#eceef4;color:#4b5165}.tag.ok{background:#e0f4e8;color:#12653a}.bad{color:#96201a}
 .top2{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center}.top2 input{max-width:280px}
 .login{min-height:100vh;display:grid;place-items:center;padding:20px;background:#171b2c}.login form{width:min(100%,360px);background:#fff;border-radius:14px;padding:30px;display:grid;gap:18px}
-@media(max-width:800px){.app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}.side{position:static;height:auto;flex-direction:row;align-items:center;padding:10px 12px}.side b{display:none}.side a,.side button{width:auto}.side form{margin:0 0 0 auto}.stats{grid-template-columns:1fr 1fr}input,select{font-size:16px}}`;
+.ok2{background:#e0f4e8;color:#12653a;border-radius:8px;padding:10px 14px;font-weight:600}textarea{font:inherit;font-weight:400;width:100%;min-height:230px;padding:10px 12px;border:1px solid #b9bfce;border-radius:8px;background:#fff;color:inherit;resize:vertical}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}.stack{display:grid;gap:16px}.chips{display:flex;flex-wrap:wrap;gap:8px}.phone{background:#e9e2d8;border-radius:16px;padding:18px 14px;min-height:260px}.bub{background:#fff;border-radius:0 10px 10px;padding:9px 11px;font-size:14.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 1px 1px #0002}.bub a{color:#0a6cc2;pointer-events:none}.sendto{display:flex;gap:8px;align-items:center}.sendto select,.sendto input{height:34px;font-size:13px;width:210px}.sendto [name=phone]{width:130px}
+@media(max-width:1000px){.two{grid-template-columns:minmax(0,1fr)}}@media(max-width:800px){.app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}.side{position:static;height:auto;flex-direction:row;align-items:center;padding:10px 12px}.side b{display:none}.side a,.side button{width:auto}.side form{margin:0 0 0 auto}.stats{grid-template-columns:1fr 1fr}input,select{font-size:16px}}`;
 const doc = (title, body) => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><style>${ADMIN_CSS}</style></head><body>${body}</body></html>`;
 const alert = e => e ? `<p class="err" role="alert">${esc(e)}</p>` : '';
 const del = (path, id, label) => `<form method="post" action="/admin/${path}/delete" onsubmit="return confirm('Delete ${label}? This cannot be undone.')"><input type="hidden" name="id" value="${esc(id)}"><button class="sm del">Delete</button></form>`;
 const table = (heads, rows, none) => rows.length ? `<div class="sc"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c ?? ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${none}</p>`;
 const tag = (t, ok) => `<span class="tag${ok ? ' ok' : ''}">${t}</span>`;
-const adminShell = (title, on, body) => doc(title, `<div class="app"><nav class="side" aria-label="Admin"><b>Control panel</b>${[['sessions', 'Sessions'], ['people', 'People']].map(([x, t]) => `<a href="/admin/${x}"${x === on ? ' aria-current="page"' : ''}>${t}</a>`).join('')}<form method="post" action="/admin/logout"><button>Log out</button></form></nav><main class="main"><h1>${title}</h1>${body}</main></div>`);
+const adminShell = (title, on, body) => doc(title, `<div class="app"><nav class="side" aria-label="Admin"><b>Control panel</b>${[['sessions', 'Sessions'], ['people', 'People'], ['messages', 'Messages']].map(([x, t]) => `<a href="/admin/${x}"${x === on ? ' aria-current="page"' : ''}>${t}</a>`).join('')}<form method="post" action="/admin/logout"><button>Log out</button></form></nav><main class="main"><h1>${title}</h1>${body}</main></div>`);
 
 export const loginPage = error => doc('Log in', `<main class="login"><form method="post" action="/admin/login"><h1>Control panel</h1><label>Password<input name="password" type="password" autocomplete="current-password" required autofocus></label>${alert(error)}<button class="btn">Log in</button></form></main>`);
 
@@ -60,3 +62,57 @@ export const peoplePage = ({ clock, people, now, unmatched, base, liveToken }) =
   <section class="card"><h2>Sent VERIFY from a number that isn’t registered</h2>${table(['Phone', 'WhatsApp name', 'When'], unmatched.map(u => ['+' + esc(u.phone.length === 10 ? '91 ' + u.phone : u.phone), esc(u.name), when(u.at)]), 'None.')}</section>
   <script>document.addEventListener('click', async e => { const b = e.target.closest('[data-copy]'); if (!b) return; const t = b.textContent, u = b.dataset.copy, full = u.startsWith('/') ? location.origin + u : u; try { await navigator.clipboard.writeText(full); b.textContent = 'Copied'; setTimeout(() => b.textContent = t, 1500) } catch { prompt('Copy this link', full) } });
   document.getElementById('q')?.addEventListener('input', e => { const q = e.target.value.toLowerCase().replace(/\\s/g, ''); for (const r of e.target.closest('.card').querySelectorAll('tbody tr')) r.hidden = ![0, 1, 2].some(i => r.cells[i].textContent.toLowerCase().replace(/\\s/g, '').includes(q)) })</script>`);
+
+// ---------- messages the admin writes ----------
+const FILL = [['name', 'Name'], ['class_time', 'Class time'], ['teacher', 'Teacher'], ['class_link', 'Class link'], ['referral_link', 'Referral link']];
+const STARTERS = {
+  'Invite a friend': 'Hi {name}! 💚\n\nYoga is more fun together 🧘‍♀️ Share your personal link with a friend and join a free class side by side:\n\n{referral_link}\n\nSee you both on the mat 🌸',
+  'Class update': 'Hi {name}! 🌞\n\nA quick update about your yoga class with *{teacher}*:\n\n🗓️ *{class_time}*\n🧘 Your class link: {class_link}\n\nKeep a mat and some water ready. See you soon 💚',
+  'We’d love to see you': 'Hi {name}! 🌿\n\nWe haven’t seen you on the mat yet, and there is always a place for you 💚\n\nReply *VERIFY* to pick a class time that suits you. Your first session is free 🧘',
+  'Special greeting': 'Hi {name}! ✨\n\nWarm wishes from all of us at Alder 💚 May your day be calm, bright and full of good energy.\n\nTake a deep breath and smile 🌸'
+};
+// Runs in the browser. Kept as a function so it needs no escaping.
+function editor(base, starters) {
+  const $ = i => document.getElementById(i), box = $('body'), sample = { name: 'Priya', class_time: 'Saturday, 5 January at 6:30 am', teacher: 'Anil Chopra', class_link: base + '/live/PRIYA-4821-…', referral_link: base + '/r/PRIYA-4821' };
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const style = s => s.replace(/\*(\S(?:[^*\n]*\S)?)\*/g, '<b>$1</b>').replace(/(^|[\s(])_(\S(?:[^_\n]*\S)?)_(?=$|[\s.,!?)])/gm, '$1<i>$2</i>').replace(/~(\S(?:[^~\n]*\S)?)~/g, '<s>$1</s>');
+  // {name} becomes {{1}} and so on, in the order they first appear: the same order the server fills them in
+  const forGallabox = () => { const seen = []; return box.value.trim().replace(/\{(\w+)\}/g, (all, k) => { if (!(k in sample)) return all; if (!seen.includes(k)) seen.push(k); return '{{' + (seen.indexOf(k) + 1) + '}}' }) };
+  const samples = () => [...new Set([...box.value.matchAll(/\{(\w+)\}/g)].map(m => m[1]))].filter(k => k in sample).map((k, i) => '{{' + (i + 1) + '}} = ' + sample[k]).join('\n');
+  function draw() {
+    const text = esc(box.value.trim().replace(/\{(\w+)\}/g, (all, k) => sample[k] ?? all));
+    $('bub').innerHTML = text ? text.split(/(https?:\/\/[^\s*]+)/).map((s, i) => i % 2 ? '<a>' + s + '</a>' : style(s)).join('') : '<span class="mute">Your message appears here.</span>';
+    $('len').textContent = box.value.trim().length + ' of 1024 characters';
+    $('gb').textContent = forGallabox(); $('sm').textContent = samples();
+    $('edge').hidden = !/^\{\w+\}|\{\w+\}$/.test(box.value.trim());
+  }
+  box.addEventListener('input', draw);
+  document.addEventListener('click', async e => {
+    const v = e.target.closest('[data-fill]'), s = e.target.closest('[data-start]'), c = e.target.closest('#copy');
+    if (v) { box.setRangeText('{' + v.dataset.fill + '}', box.selectionStart, box.selectionEnd, 'end'); box.focus(); draw() }
+    if (s && (!box.value.trim() || confirm('Replace the text you have now?'))) { box.value = starters[s.dataset.start]; if (!$('nm').value) $('nm').value = s.dataset.start; draw() }
+    if (c) { try { await navigator.clipboard.writeText(forGallabox()); c.textContent = 'Copied'; setTimeout(() => c.textContent = 'Copy text for Gallabox', 1500) } catch { prompt('Copy this text', forGallabox()) } }
+  });
+  document.addEventListener('change', e => { if (e.target.name === 'who') { const p = e.target.form.phone; p.hidden = !(p.required = e.target.value === 'one'); if (!p.hidden) p.focus() } });
+  document.addEventListener('submit', e => {
+    const f = e.target; if (!f.matches('.sendto')) return;
+    const o = f.who.selectedOptions[0], n = f.dataset.template ? o.dataset.n : o.dataset.text;
+    if (!confirm(f.who.value === 'one' ? 'Send “' + f.dataset.name + '” to ' + f.phone.value + ' on WhatsApp now?' : 'Send “' + f.dataset.name + '” to ' + o.dataset.label + ' (' + n + (n === '1' ? ' person' : ' people') + ') on WhatsApp now?')) e.preventDefault();
+  });
+  draw();
+}
+const js = v => JSON.stringify(v).replace(/</g, '\\u003c');
+export const messagesPage = ({ messages, draft, error, done, groups, base, batch }) => adminShell('Messages', 'messages', `${alert(error)}${done ? `<p class="ok2" role="status">${esc(done)}</p>` : ''}
+  <section class="card"><h2>${draft?.id ? 'Edit message' : 'Write a message'}</h2><div class="two"><form class="stack" method="post" action="/admin/messages"><input type="hidden" name="id" value="${draft?.id || ''}">
+  <div class="stack" style="gap:6px"><span class="mute">Start from</span><div class="chips">${Object.keys(STARTERS).map(k => `<button type="button" class="sm" data-start="${esc(k)}">${esc(k)}</button>`).join('')}</div></div>
+  <label>Name (only you see this)<input id="nm" name="name" required maxlength="60" value="${esc(draft?.name)}"></label>
+  <div class="stack" style="gap:6px"><span class="mute">Add a detail that is different for each person</span><div class="chips">${FILL.map(([k, t]) => `<button type="button" class="sm" data-fill="${k}">+ ${t}</button>`).join('')}</div></div>
+  <label>Message<textarea id="body" name="body" required maxlength="1024">
+${esc(draft?.body)}</textarea></label><p class="mute"><span id="len"></span>. Use *stars* for bold and _underscores_ for italics.</p>
+  <label>Gallabox template name<input name="template" maxlength="100" placeholder="Leave empty until it’s approved" value="${esc(draft?.template)}"></label>
+  <p class="mute">With no template, WhatsApp delivers this only to people who wrote to you in the last 24 hours. To reach everyone, get it approved in Gallabox and put the template’s name here.</p>
+  <div class="chips"><button class="btn">Save message</button>${draft?.id ? '<a class="mute" style="align-self:center" href="/admin/messages">Cancel</a>' : ''}</div></form>
+  <div class="stack"><h2>Preview</h2><div class="phone"><div class="bub" id="bub"></div></div><p class="mute">Shown with example details. Each person gets their own.</p>
+  <details><summary>Get it approved in Gallabox</summary><div class="stack" style="padding-top:12px"><p class="mute">Create a template in Gallabox with this exact text:</p><pre class="bub" id="gb" style="margin:0;border:1px solid #e1e4ec;font-family:inherit"></pre><button type="button" class="sm" id="copy">Copy text for Gallabox</button><p class="err" id="edge" hidden>WhatsApp doesn’t accept a template that starts or ends with a detail. Add a few words before or after it.</p><p class="mute">Example values it asks for:</p><pre class="mute" id="sm" style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit"></pre></div></details></div></div></section>
+  <section class="card"><h2>Saved messages</h2>${table(['Name', 'Send to', 'How it’s sent', 'Sent', 'Failed', 'Last sent', '', ''], messages.map(m => [esc(m.name), `<form class="sendto" method="post" action="/admin/messages/send" data-name="${esc(m.name)}" data-template="${esc(m.template)}"><input type="hidden" name="id" value="${m.id}"><input type="hidden" name="batch" value="${batch}-${m.id}"><select name="who" aria-label="Who gets ${esc(m.name)}"><option value="one">One person (test)</option>${groups.map(g => `<option value="${esc(g.v)}" data-n="${g.n}" data-text="${g.text}" data-label="${esc(g.t)}">${esc(g.t)} (${m.template ? g.n : g.text})</option>`).join('')}</select><input name="phone" inputmode="tel" required placeholder="Phone number" aria-label="Phone number"><button class="sm">Send</button></form>`, m.template ? tag('Template', 1) + ' ' + esc(m.template) : tag('Text, last 24 hours only'), m.sent, m.failed ? `<span class="bad">${m.failed}</span>` : 0, when(m.last_sent), `<a class="sm" style="display:inline-grid;place-items:center;text-decoration:none" href="/admin/messages?edit=${m.id}">Edit and preview</a>`, del('messages', m.id, 'this message')]), 'No messages yet. Write your first one above.')}</section>
+  <script>(${editor})(${js(base)}, ${js(STARTERS)})</script>`);

@@ -22,9 +22,13 @@ export function openDb(dir) {
     CREATE TABLE IF NOT EXISTS reminders(
       person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, session INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       minutes INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent_at INTEGER, PRIMARY KEY(person, session, minutes));
+    CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, name TEXT NOT NULL, body TEXT NOT NULL, template TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sends(
+      batch TEXT NOT NULL, person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      body TEXT NOT NULL, template TEXT NOT NULL, created_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent_at INTEGER, PRIMARY KEY(batch, person));
     CREATE TABLE IF NOT EXISTS unmatched(phone TEXT PRIMARY KEY, name TEXT, at INTEGER NOT NULL);`);
   // Columns added after the first release
-  for (const [t, c, type] of [['people', 'slot', 'INTEGER'], ['sessions', 'trainer', "TEXT NOT NULL DEFAULT ''"], ['bookings', 'followed_at', 'INTEGER'], ['bookings', 'follow_tries', 'INTEGER NOT NULL DEFAULT 0']]) if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name=?`).get(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
+  for (const [t, c, type] of [['people', 'slot', 'INTEGER'], ['sessions', 'trainer', "TEXT NOT NULL DEFAULT ''"], ['bookings', 'followed_at', 'INTEGER'], ['people', 'wrote_at', 'INTEGER'], ['bookings', 'follow_tries', 'INTEGER NOT NULL DEFAULT 0']]) if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name=?`).get(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
   const q = {}, sql = s => q[s] ??= db.prepare(s);
   const person = id => sql('SELECT * FROM people WHERE id=?').get(id);
 
@@ -112,6 +116,34 @@ export function openDb(dir) {
     followUpsDue: (joined, now) => sql(`SELECT p.*, b.session booked, s.title class_title, s.starts_at class_at FROM bookings b JOIN people p ON p.id=b.person JOIN sessions s ON s.id=b.session WHERE s.ends_at<=? AND s.ends_at>? AND b.followed_at IS NULL AND b.follow_tries<3 AND ${joined ? 'b.attended_at IS NOT NULL' : 'b.attended_at IS NULL AND b.invited_at IS NOT NULL'}`).all(now, now - 3 * 3600e3),
     followUpResult(p, now, err) {
       sql('UPDATE bookings SET follow_tries=follow_tries+1, followed_at=? WHERE person=? AND session=?').run(err ? null : now, p.id, p.booked);
+      sql('UPDATE people SET last_error=? WHERE id=?').run(err || null, p.id);
+    },
+    // They wrote to us on WhatsApp: for the next 24 hours WhatsApp also accepts ordinary text to them
+    wrote: (phone, now) => sql('UPDATE people SET wrote_at=? WHERE phone=?').run(now, phone),
+    // ---------- messages written in the admin ----------
+    messages: () => sql('SELECT m.*, (SELECT COUNT(sent_at) FROM sends WHERE message=m.id) sent, (SELECT COUNT(*) FROM sends WHERE message=m.id AND sent_at IS NULL AND tries>=3) failed, (SELECT MAX(sent_at) FROM sends WHERE message=m.id) last_sent FROM messages m ORDER BY id DESC').all(),
+    message: id => sql('SELECT * FROM messages WHERE id=?').get(id),
+    saveMessage({ id, name, body, template }, now) {
+      if (id) sql('UPDATE messages SET name=?, body=?, template=? WHERE id=?').run(name, body, template, id);
+      else sql('INSERT INTO messages(name,body,template,created_at) VALUES(?,?,?,?)').run(name, body, template, now);
+    },
+    deleteMessage: id => sql('DELETE FROM messages WHERE id=?').run(id),
+    // who: all, joined, never, s:<session id> or p:<phone>. Only verified people.
+    audience(who, now) {
+      const has = "SELECT 1 FROM bookings b WHERE b.person=p.id", all = 'SELECT p.* FROM people p WHERE p.verified_at IS NOT NULL';
+      if (who === 'all') return sql(all).all();
+      if (who === 'joined') return sql(`${all} AND EXISTS (${has} AND b.attended_at IS NOT NULL)`).all();
+      if (who === 'never') return sql(`${all} AND NOT EXISTS (${has} AND b.attended_at IS NOT NULL)`).all();
+      if (who.startsWith('s:')) return sql(`${all} AND EXISTS (${has} AND b.session=?)`).all(+who.slice(2) || 0);
+      if (who.startsWith('p:')) return sql(`${all} AND p.phone=?`).all(who.slice(2));
+      return [];
+    },
+    // The batch comes from the page, so pressing Send twice never sends twice
+    queue(batch, m, people, now) { for (const p of people) sql('INSERT OR IGNORE INTO sends(batch,person,message,body,template,created_at) VALUES(?,?,?,?,?,?)').run(batch, p.id, m.id, m.body, m.template, now) },
+    // Nothing older than an hour, so a message never goes out long after it was meant to
+    sendsDue: now => sql('SELECT p.*, s.batch, s.body, s.template FROM sends s JOIN people p ON p.id=s.person WHERE s.sent_at IS NULL AND s.tries<3 AND s.created_at>?').all(now - 3600e3),
+    sendResult(p, now, err) {
+      sql('UPDATE sends SET tries=tries+1, sent_at=? WHERE batch=? AND person=?').run(err ? null : now, p.batch, p.id);
       sql('UPDATE people SET last_error=? WHERE id=?').run(err || null, p.id);
     },
     // For each session about to start, only the most recent reminder that is due, so a restart never sends a backlog.
