@@ -54,6 +54,7 @@ export function openDb(dir) {
       if (!p) { sql('INSERT INTO unmatched VALUES(?,?,?) ON CONFLICT(phone) DO UPDATE SET at=excluded.at').run(phone, waName || null, now); return null }
       sql('UPDATE people SET verified_at=COALESCE(verified_at,?) WHERE id=?').run(now, p.id);
       if (!p.links_sent_at || now - p.links_sent_at > LINK_COOLDOWN) sql('UPDATE people SET links_sent_at=NULL, links_tries=0 WHERE id=?').run(p.id);
+      sql('UPDATE people SET session_id=NULL WHERE id=? AND session_id IN (SELECT id FROM sessions WHERE ends_at<=?)').run(p.id, now); // their class is over: offer the next one
       sql('DELETE FROM unmatched WHERE phone=?').run(phone);
       assign(now); return person(p.id);
     },
@@ -74,6 +75,12 @@ export function openDb(dir) {
       if (everyone) sql(`UPDATE people SET session_id=? WHERE verified_at IS NOT NULL AND session_id IN (SELECT id FROM sessions WHERE ends_at<=?) AND (slot IS NULL OR slot=(SELECT ${SLOT} FROM sessions s WHERE s.id=?))`).run(id, now, id);
       assign(now);
     },
+    // Send the session message again to everyone in it, including people whose earlier messages failed
+    resend(id) {
+      sql('UPDATE bookings SET invited_at=NULL, tries=0 WHERE session=?').run(id);
+      sql('UPDATE people SET links_tries=0 WHERE session_id=? AND links_sent_at IS NULL').run(id);
+    },
+    wasInvited: p => !!(p.session_id && sql('SELECT 1 FROM bookings WHERE person=? AND session=? AND invited_at IS NOT NULL').get(p.id, p.session_id)),
     setVideo: (id, video) => sql('UPDATE sessions SET video=? WHERE id=?').run(video, id),
     deleteSession(id, now = Date.now()) { sql('DELETE FROM sessions WHERE id=?').run(id); assign(now) },
     deletePerson: id => sql('DELETE FROM people WHERE id=?').run(id),

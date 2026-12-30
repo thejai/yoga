@@ -89,7 +89,7 @@ test('the Gallabox bot can answer VERIFY instead', async t => {
   assert.equal((await ask('9876543210', 'no')).status, 401); assert.equal(a.db.person(p.id).verified_at, null);
   a.db.addSession({ title: 'x', video: 'abcdefghijk', starts_at: T0 + 300 * MIN, ends_at: T0 + 360 * MIN }, T0);
   await a.hook('919876543210'); const d = await (await ask('+919876543210')).json();
-  assert.deepEqual(d, { registered: 'yes', name: 'Priya', trainer: 'your teacher', class_link: 'https://alder.test/live/' + liveToken(p), referral_link: 'https://alder.test/r/' + p.id, session_when: d.session_when, session_date: 'Tuesday, 1 January' }); assert.match(d.session_when, /3:00 pm/);
+  assert.deepEqual(d, { registered: 'yes', returning: 'no', name: 'Priya', trainer: 'your teacher', class_link: 'https://alder.test/live/' + liveToken(p), referral_link: 'https://alder.test/r/' + p.id, session_when: d.session_when, session_date: 'Tuesday, 1 January' }); assert.match(d.session_when, /3:00 pm/);
   await a.hook('919876543211'); assert.equal(a.c.sent.length, 0);
   a.c.t += 3 * MIN; await a.tick(); assert.deepEqual(a.c.sent.map(s => s.recipient.name), ['Ravi']); // the bot never asked about Ravi
   assert.equal((await (await ask('9000000000')).json()).registered, 'no');
@@ -115,4 +115,23 @@ test('a database from the first release still opens', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'alder-')); let db = openDb(dir); db.register({ name: 'Priya', phone: '9876543210' });
   db.raw.exec('ALTER TABLE people DROP COLUMN slot; ALTER TABLE sessions DROP COLUMN trainer'); db.raw.close();
   db = openDb(dir); assert.equal(db.byPhone('9876543210').slot, null); db.raw.close(); openDb(dir).raw.close();
+});
+
+test('people who already have a session get their link again', async t => {
+  const a = await app(t), add = (starts, who) => a.admin('/admin/sessions', { title: 'Yoga', trainer: 'Anil', video: 'abcdefghijk', starts, minutes: '60', who });
+  await a.reg('Priya', '9876543210'); await a.hook('919876543210'); await add('2030-01-01T17:00'); assert.equal(a.c.sent.length, 2);
+  a.c.t += 11 * MIN; await a.hook('919876543210'); assert.equal(a.c.sent.length, 3); assert.match(a.c.sent[2].whatsapp.text.body, /Your session link is/);
+  await a.admin('/admin/sessions/resend', { id: '1' }); assert.equal(a.c.sent.length, 4); await a.tick(); assert.equal(a.c.sent.length, 4);
+  // five failures stop the retries; sending again starts over
+  a.c.fail = true; await a.admin('/admin/sessions/resend', { id: '1' }); for (let i = 0; i < 6; i++) await a.tick(); a.c.fail = false; await a.tick(); assert.equal(a.c.sent.length, 4);
+  await a.admin('/admin/sessions/resend', { id: '1' }); assert.equal(a.c.sent.length, 5);
+  a.c.t = Date.parse('2030-01-01T17:30:00+05:30'); assert.equal((await a.admin('/admin/sessions/resend', { id: '1' })).status, 400);
+});
+
+test('the bot can tell who already picked a class', async t => {
+  const a = await app(t, { BOT_KEY: 'bk', GALLABOX_BOT_REPLIES: 'yes' }), get = async p => (await a.f('/api/bot/' + p, { headers: { 'x-bot-key': 'bk' } })).json(), me = () => get('contact?phone=9876543210');
+  const add = starts => a.admin('/admin/sessions', { title: 'Yoga', trainer: 'Anil', video: 'abcdefghijk', starts, minutes: '60', who: 'new' });
+  await a.reg('Priya', '9876543210'); await add('2030-01-01T17:00'); await a.hook('919876543210');
+  assert.equal((await me()).returning, 'no'); assert.equal((await me()).returning, 'no'); await get('choose?phone=9876543210&time=5:00%20PM'); assert.equal((await me()).returning, 'yes');
+  a.c.t = Date.parse('2030-01-01T19:00:00+05:30'); assert.equal((await me()).returning, 'no'); await add('2030-01-02T17:00'); assert.match((await me()).session_when, /2 January/);
 });

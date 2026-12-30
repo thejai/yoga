@@ -30,7 +30,8 @@ export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
 
   // ---------- messages ----------
   const link = p => `${base}/live/${liveToken(p)}`;
-  const welcome = p => { const s = db.session(p.session_id); return `Namaste ${p.name.split(' ')[0]}! 🙏✨
+  const welcomeBack = p => `Welcome back, ${p.name.split(' ')[0]}! 💚\n\nYou’re already registered for your free session 🎉\n\n🗓️ *${day(db.session(p.session_id).starts_at)}*\n🧘 *Your session link is:*\n${link(p)}\n\n🌿 Bring a friend along:\n${base}/r/${p.id}\n\nSee you on the mat 🌸`;
+  const welcome = p => { const s = db.session(p.session_id); if (s && db.wasInvited(p)) return welcomeBack(p); return `Namaste ${p.name.split(' ')[0]}! 🙏✨
 
 You’re verified, and we’re so happy to have you in the Alder family 💚
 
@@ -111,6 +112,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (post && path.startsWith('/admin/sessions')) {
       const video = youtubeId((f.video || '').trim()), starts_at = Date.parse(f.starts + ':00+05:30'), len = +f.minutes, bad = 'That YouTube link isn’t recognised. Use the link of the video or live stream itself, not the channel.';
       if (path === '/admin/sessions/delete') db.deleteSession(+f.id, now());
+      else if (path === '/admin/sessions/resend') { if (db.session(+f.id)?.starts_at > now()) db.resend(+f.id); else error = 'That session has already started.' }
       else if (path === '/admin/sessions/video') { if (video) db.setVideo(+f.id, video); else error = bad }
       else if (path !== '/admin/sessions') return send(res, 404, 'Not found', 'text/plain');
       else if (!video) error = bad;
@@ -146,11 +148,12 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       if (choosing && slot < 0) return json(res, 400, { error: 'time' });
       let p = db.byPhone(phone);
       if (!choosing || !p?.verified_at) p = db.verify(phone, '', now()); // they wrote to us from this number, so it is verified
+      const now1 = p && db.session(p.session_id), returning = !choosing && p?.slot != null && now1 ? 'yes' : 'no'; // already picked a class that isn't over
       if (choosing && p) p = db.choose(p, slot, now());
       const s = p && db.session(p.session_id);
       if (p && botReplies) db.linksResult(p, now());
       return json(res, 200, {
-        registered: p ? 'yes' : 'no', name: p ? p.name.split(' ')[0] : 'there',
+        registered: p ? 'yes' : 'no', returning, name: p ? p.name.split(' ')[0] : 'there',
         class_link: p ? link(p) : `${base}/`, referral_link: p ? `${base}/r/${p.id}` : `${base}/`,
         trainer: s?.trainer || 'your teacher',
         session_when: s ? day(s.starts_at) : p?.slot != null ? `${clock(p.slot)}, date coming soon` : 'Date and time coming soon', session_date: s ? new Date(s.starts_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' }) : 'soon'
