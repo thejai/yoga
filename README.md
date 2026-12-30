@@ -62,6 +62,8 @@ Use a host that runs Node, such as Railway. Static hosting (GitHub Pages) shows 
 
    Roll out your mat, take a deep breath, and let’s feel good together 💚🌿
    ```
-5. Turn off any Gallabox bot reply to "verify", or keep it to a short greeting. This app sends the links.
+5. Choose who answers VERIFY:
+   - **This app** (default): turn off any Gallabox bot for that word.
+   - **A Gallabox bot:** set `BOT_KEY` to a long random key. As the bot's first step, call `GET https://yourdomain.com/api/bot/contact?phone=<contact's phone>` with the header `x-bot-key: <the key>`. It answers with `name`, `class_link`, `referral_link`, `session_when`, `session_date` and `registered` (yes/no) for use in the bot's messages. Once that works, set `GALLABOX_BOT_REPLIES=yes` so this app stops sending its own reply.
 
 `server/gallabox.js` holds the Gallabox request and message formats. Confirm them against the Gallabox docs with a real message before launch.

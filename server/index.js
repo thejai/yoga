@@ -21,6 +21,7 @@ const left = m => m % 60 ? `${m} minutes` : m === 60 ? '1 hour' : `${m / 60} hou
 
 export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
   const db = openDb(env.DATA_DIR || join(ROOT, 'data')), wa = gallabox(env, fetcher);
+  const botReplies = /^(1|yes|true|on)$/i.test(env.GALLABOX_BOT_REPLIES || '');
   const base = (env.PUBLIC_URL || (env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + env.RAILWAY_PUBLIC_DOMAIN : '')).replace(/\/+$/, '');
   const parsed = (env.REMINDER_MINUTES || '60,30,15,5').split(',').map(Number).filter(n => n > 0), minutes = parsed.length ? parsed : [60, 30, 15, 5];
 
@@ -45,8 +46,9 @@ Take a deep breath, smile, and see you on the mat 🌸` };
   async function work() {
     db.assign(now());
     if (!wa.ready || !base) return;
-    await each(db.linksDue(), p => attempt(() => wa.text(p, welcome(p)), e => db.linksResult(p, now(), e)));
-    if (wa.sessionTemplate) await each(db.invitesDue(now()), p => attempt(() => wa.fromTemplate(wa.sessionTemplate, p, day(db.session(p.session_id).starts_at), link(p)), e => db.inviteResult(p, now(), e)));
+    // When the Gallabox bot answers VERIFY, this site doesn't. If the bot never asked for a person's links, they get the session message after 2 minutes.
+    if (!botReplies) await each(db.linksDue(), p => attempt(() => wa.text(p, welcome(p)), e => db.linksResult(p, now(), e)));
+    if (wa.sessionTemplate) await each(db.invitesDue(now(), botReplies ? 120e3 : undefined), p => attempt(() => wa.fromTemplate(wa.sessionTemplate, p, day(db.session(p.session_id).starts_at), link(p)), e => db.inviteResult(p, now(), e)));
     if (wa.template) await each(db.remindersDue(minutes, now()), r => attempt(() => wa.fromTemplate(wa.template, r.person, left(r.minutes), link(r.person)), e => db.reminderResult(r, now(), e)));
   }
   // Never two runs at once, so nothing is sent twice
@@ -131,6 +133,19 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       if (!name || !phone) return json(res, 400, { error: name ? 'phone' : 'name' });
       db.register({ name, phone, ref: /(?:^|;\s*)ref=([A-Z]+-\d+)/.exec(req.headers.cookie || '')?.[1] }, now());
       return json(res, 200, { ok: true }); // the same answer whether or not the number was already registered
+    }
+    // The Gallabox bot asks for the links and session of the person it is talking to.
+    if (path === '/api/bot/contact' && (get || post)) {
+      if (!env.BOT_KEY || !timingSafeEqual(hash(String(req.headers['x-bot-key'] || '')), hash(env.BOT_KEY))) return json(res, 401, { error: 'key' });
+      const url = new URL(req.url, 'http://x'), phone = mobile(post ? parse(await read(req))?.phone : url.searchParams.get('phone'));
+      if (!phone) return json(res, 400, { error: 'phone' });
+      const p = db.verify(phone, '', now()), s = p && db.session(p.session_id); // they wrote to us from this number, so it is verified
+      if (p && botReplies) db.linksResult(p, now());
+      return json(res, 200, {
+        registered: p ? 'yes' : 'no', name: p ? p.name.split(' ')[0] : 'there',
+        class_link: p ? link(p) : `${base}/`, referral_link: p ? `${base}/r/${p.id}` : `${base}/`,
+        session_when: s ? day(s.starts_at) : 'Date and time coming soon', session_date: s ? new Date(s.starts_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' }) : 'soon'
+      });
     }
     if (post && path === '/webhooks/gallabox') {
       const raw = await read(req);

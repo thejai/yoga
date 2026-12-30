@@ -82,3 +82,16 @@ test('admin and private files are protected', async t => {
   const v = await a.f('/video/hero-small.mp4', { headers: { range: 'bytes=0-9' } }); assert.equal(v.status, 206); assert.equal((await v.arrayBuffer()).byteLength, 10);
   assert.equal((await (await app(t, { ADMIN_PASSWORD: '' })).admin('/admin')).status, 503);
 });
+
+test('the Gallabox bot can answer VERIFY instead', async t => {
+  const a = await app(t, { BOT_KEY: 'bk', GALLABOX_BOT_REPLIES: 'yes' }), ask = (phone, key = 'bk') => a.f('/api/bot/contact?phone=' + encodeURIComponent(phone), { headers: { 'x-bot-key': key } });
+  await a.reg('Priya Shah', '9876543210'); await a.reg('Ravi', '9876543211'); const p = a.db.byPhone('9876543210');
+  assert.equal((await ask('9876543210', 'no')).status, 401); assert.equal(a.db.person(p.id).verified_at, null);
+  a.db.addSession({ title: 'x', video: 'abcdefghijk', starts_at: T0 + 300 * MIN, ends_at: T0 + 360 * MIN }, T0);
+  await a.hook('919876543210'); const d = await (await ask('+919876543210')).json();
+  assert.deepEqual(d, { registered: 'yes', name: 'Priya', class_link: 'https://alder.test/live/' + liveToken(p), referral_link: 'https://alder.test/r/' + p.id, session_when: d.session_when, session_date: 'Tuesday, 1 January' }); assert.match(d.session_when, /3:00 pm/);
+  await a.hook('919876543211'); assert.equal(a.c.sent.length, 0);
+  a.c.t += 3 * MIN; await a.tick(); assert.deepEqual(a.c.sent.map(s => s.recipient.name), ['Ravi']); // the bot never asked about Ravi
+  assert.equal((await (await ask('9000000000')).json()).registered, 'no');
+  assert.equal((await (await app(t)).f('/api/bot/contact?phone=9876543210', { headers: { 'x-bot-key': '' } })).status, 401);
+});

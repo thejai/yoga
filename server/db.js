@@ -78,7 +78,8 @@ export function openDb(dir) {
       if (p.session_id) sql('UPDATE bookings SET invited_at=? WHERE person=? AND session=?').run(now, p.id, p.session_id); // that message included the session time
     },
     // People put in a session after they got their first message
-    invitesDue: now => sql('SELECT p.* FROM bookings b JOIN people p ON p.id=b.person AND p.session_id=b.session JOIN sessions s ON s.id=b.session WHERE b.invited_at IS NULL AND b.tries<5 AND p.links_sent_at IS NOT NULL AND s.starts_at>?').all(now),
+    // waited: also people whose first message never went out, once they have waited this long (ms)
+    invitesDue: (now, waited = Infinity) => sql('SELECT p.* FROM bookings b JOIN people p ON p.id=b.person AND p.session_id=b.session JOIN sessions s ON s.id=b.session WHERE b.invited_at IS NULL AND b.tries<5 AND (p.links_sent_at IS NOT NULL OR b.created_at<=?) AND s.starts_at>?').all(waited === Infinity ? -1 : now - waited, now),
     inviteResult(p, now, err) {
       sql('UPDATE bookings SET tries=tries+1, invited_at=? WHERE person=? AND session=?').run(err ? null : now, p.id, p.session_id);
       sql('UPDATE people SET last_error=? WHERE id=?').run(err || null, p.id);
