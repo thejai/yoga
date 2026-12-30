@@ -16,12 +16,12 @@ Then open http://localhost:3000, and http://localhost:3000/admin (password `test
 3. They get a class link (`/live/PRIYA-4821-<private code>`) and a referral link (`/r/PRIYA-4821`).
 4. When you add a session in the admin, each verified person without one gets the time and their own class link. You can include people from past sessions too.
 5. Reminders go out 60, 30, 15 and 5 minutes before their session.
-6. The class link opens an Alder page that plays the YouTube video from 15 minutes before the start.
+6. From 15 minutes before the start, the class link sends people on to that session's YouTube, Zoom, Google Meet or other https link. Before that it shows the start time and moves on by itself.
 7. A referral counts when the invited friend has verified. Each phone number counts once.
 
-Log in at `/admin`. **Sessions** is where you add the YouTube link, and change it later if needed. **People** shows everyone, their links and referral counts.
+Log in at `/admin`. **Sessions** is where you add the class link, and change it later if needed. **People** shows everyone, their links and referral counts.
 
-The YouTube link is never sent in a message. The class page gets it only for a valid class link and only during the class. The YouTube player still carries YouTube branding, so keep the video Unlisted.
+Messages contain only the person's Alder link. The real link is given out only for a valid class link and only during the class, but anyone who opens the class can then see and share it, so keep YouTube videos Unlisted.
 
 ## Hosting
 

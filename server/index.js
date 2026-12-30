@@ -10,11 +10,20 @@ import { livePage, loginPage, peoplePage, sessionsPage } from './pages.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.mp4': 'video/mp4' };
-const OPEN_EARLY = 15 * 60e3; // the class page shows the video this long before the start
+const OPEN_EARLY = 15 * 60e3; // the class link opens the class this long before the start
 
 // Indian mobile number as 10 digits, or ''
 export const mobile = v => { let d = String(v ?? '').replace(/\D/g, ''); if (d.length === 12 && d.startsWith('91')) d = d.slice(2); else if (d.length === 11 && d[0] === '0') d = d.slice(1); return /^[6-9]\d{9}$/.test(d) ? d : '' };
 export const youtubeId = v => /^[\w-]{11}$/.test(v) ? v : /(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|live\/|embed\/|shorts\/))([\w-]{11})(?![\w-])/.exec(v)?.[1] || '';
+// Where a class link sends people: a YouTube video, or any other https link such as Zoom or Google Meet. '' if it can't be used.
+export const classUrl = v => {
+  if (/^[\w-]{11}$/.test(v)) return 'https://www.youtube.com/watch?v=' + v; // sessions saved by earlier versions hold only the video's ID
+  let u; try { u = new URL(/^https?:\/\//i.test(v) ? v : 'https://' + v) } catch { return '' }
+  if (u.protocol !== 'https:' || u.username || u.password || !/\.[a-z]{2,}$/.test(u.hostname) || u.href.length > 1000) return '';
+  if (/(^|\.)(youtube(-nocookie)?\.com|youtu\.be)$/.test(u.hostname)) { const id = youtubeId(u.href); return id && 'https://www.youtube.com/watch?v=' + id }
+  return u.href;
+};
+const platform = url => { const h = new URL(url).hostname; return [[/(^|\.)youtube\.com$/, 'YouTube'], [/(^|\.)zoom\.(us|com)$/, 'Zoom'], [/^meet\.google\.com$/, 'Google Meet'], [/(^|\.)teams\.(microsoft|live)\.com$/, 'Microsoft Teams'], [/(^|\.)instagram\.com$/, 'Instagram'], [/(^|\.)facebook\.com$/, 'Facebook']].find(([r]) => r.test(h))?.[1] || 'your class' };
 export const liveToken = p => `${p.id}-${p.live_key}`;
 // '6:30 AM' as minutes after midnight, or -1. AM or PM is required, so 5:00 is never taken for the wrong half of the day.
 export const slotOf = v => { const m = /(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?\s*m/i.exec(String(v ?? '')); return m && +m[1] >= 1 && +m[1] <= 12 && +(m[2] || 0) < 60 ? (+m[1] % 12 + (/p/i.test(m[3]) ? 12 : 0)) * 60 + +(m[2] || 0) : -1 };
@@ -111,7 +120,8 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (post && path === '/admin/logout') return to(res, '/admin/login', cookie('', 0));
     if (post && path === '/admin/people/delete') { db.deletePerson(f.id || ''); return to(res, '/admin/people') }
     if (post && path.startsWith('/admin/sessions')) {
-      const video = youtubeId((f.video || '').trim()), starts_at = Date.parse(f.starts + ':00+05:30'), len = +f.minutes, bad = 'That YouTube link isn’t recognised. Use the link of the video or live stream itself, not the channel.';
+      let video = classUrl((f.video || '').trim()); const own = video && base && new URL(video).host === new URL(base).host; if (own) video = '';
+      const starts_at = Date.parse(f.starts + ':00+05:30'), len = +f.minutes, bad = 'That class link can’t be used. Paste the full https link of the video, live stream or meeting itself, not a channel or an Alder link.';
       if (path === '/admin/sessions/delete') db.deleteSession(+f.id, now());
       else if (path === '/admin/sessions/resend') { if (db.session(+f.id)?.starts_at > now()) db.resend(+f.id); else error = 'That session has already started.' }
       else if (path === '/admin/sessions/video') { if (video) db.setVideo(+f.id, video); else error = bad }
@@ -126,7 +136,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (path === '/admin/people') return send(res, 200, peoplePage({ clock, people: db.people(), unmatched: db.unmatched(), base, liveToken }));
     if (!path.startsWith('/admin/sessions')) return send(res, 404, 'Not found', 'text/plain');
     const setup = [!base && 'PUBLIC_URL: your website address', !wa.ready && 'GALLABOX_API_KEY, GALLABOX_API_SECRET and GALLABOX_CHANNEL_ID: needed to send messages', !env.GALLABOX_WEBHOOK_SECRET && 'GALLABOX_WEBHOOK_SECRET: needed to receive VERIFY', !wa.sessionTemplate && 'GALLABOX_SESSION_TEMPLATE: needed to send links when you add a session', !wa.template && 'GALLABOX_REMINDER_TEMPLATE: needed to send reminders'].filter(Boolean);
-    send(res, error ? 400 : 200, sessionsPage({ calls, sessions: db.sessions(), setup, error, now: now() }));
+    send(res, error ? 400 : 200, sessionsPage({ classUrl, calls, sessions: db.sessions(), setup, error, now: now() }));
   }
 
   async function route(req, res) {
@@ -184,7 +194,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       const s = db.session(p.session_id), t = now(); if (!s) return json(res, 200, { state: 'none' });
       const state = t >= s.ends_at ? 'ended' : t >= s.starts_at - OPEN_EARLY ? 'live' : 'soon';
       if (state === 'live') db.attended(p, t);
-      return json(res, 200, { state, title: s.title, starts_at: s.starts_at, ...(state === 'live' && { video: s.video }) });
+      return json(res, 200, { state, title: s.title, starts_at: s.starts_at, ...(state === 'live' && { url: classUrl(s.video), platform: platform(classUrl(s.video)) }) });
     }
     if (get && path === '/') return file(req, res, '/index.html');
     // Only the website's own folders are served, never the server code or the database

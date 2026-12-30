@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { createApp, liveToken, mobile, slotOf, youtubeId } from '../server/index.js';
+import { classUrl, createApp, liveToken, mobile, slotOf, youtubeId } from '../server/index.js';
 
 const MIN = 60e3, T0 = Date.parse('2030-01-01T10:00:00+05:30');
 async function app(t, over = {}) {
@@ -49,9 +49,9 @@ test('reminders go once each, and the class opens on time', async t => {
   const start = T0 + 120 * MIN, tok = liveToken(a.db.byPhone('9876543210')), live = async () => (await a.f('/api/live/' + tok, { method: 'POST' })).json();
   for (let m = 119; m > -2; m--) { a.c.t = start - m * MIN; await a.tick(); await a.tick() }
   assert.deepEqual(a.c.sent.map(s => s.whatsapp.template.bodyValues[2]), ['1 hour', '30 minutes', '15 minutes', '5 minutes']);
-  a.c.t = start - 20 * MIN; let d = await live(); assert.equal(d.state, 'soon'); assert.equal(d.video, undefined); assert.equal(a.joined(), null);
-  a.c.t = start; d = await live(); assert.equal(d.video, 'abcdefghijk'); assert.ok(a.joined());
-  await a.admin('/admin/sessions/video', { id: '1', video: 'https://youtu.be/kkkkkkkkkkk' }); assert.equal((await live()).video, 'kkkkkkkkkkk');
+  a.c.t = start - 20 * MIN; let d = await live(); assert.equal(d.state, 'soon'); assert.equal(d.url, undefined); assert.equal(a.joined(), null);
+  a.c.t = start; d = await live(); assert.equal(d.url, 'https://www.youtube.com/watch?v=abcdefghijk'); assert.equal(d.platform, 'YouTube'); assert.ok(a.joined());
+  await a.admin('/admin/sessions/video', { id: '1', video: 'https://youtu.be/kkkkkkkkkkk' }); assert.equal((await live()).url, 'https://www.youtube.com/watch?v=kkkkkkkkkkk');
   a.c.t = start + 60 * MIN; assert.equal((await live()).state, 'ended');
   // a later session: new people only, then everyone
   a.c.sent.length = 0; const s2 = { title: 'Two', video: 'abcdefghijk', starts: '2030-01-02T12:00', minutes: '60' };
@@ -151,4 +151,16 @@ test('the bot remembers a chosen time before its session is added', async t => {
   await a.admin('/admin/sessions', { title: 'Yoga', trainer: 'Anil', video: 'abcdefghijk', starts: '2030-01-02T06:30', minutes: '60', who: 'new' });
   d = await me(); assert.equal(d.returning, 'yes'); assert.equal(d.trainer, 'Anil');
   a.c.t = Date.parse('2030-01-02T08:00:00+05:30'); assert.equal((await me()).returning, 'no');
+});
+
+test('class links can go to any platform, but only to safe https links', async t => {
+  const yt = 'https://www.youtube.com/watch?v=abcdefghijk';
+  for (const u of ['abcdefghijk', 'https://youtu.be/abcdefghijk?si=1', 'youtube.com/live/abcdefghijk', 'https://m.youtube.com/watch?v=abcdefghijk']) assert.equal(classUrl(u), yt);
+  assert.equal(classUrl('https://us02web.zoom.us/j/123?pwd=a'), 'https://us02web.zoom.us/j/123?pwd=a'); assert.equal(classUrl('meet.google.com/abc-defg-hij'), 'https://meet.google.com/abc-defg-hij');
+  for (const u of ['', 'x', 'javascript:alert(1)//a.com', 'http://zoom.us/j/1', 'https://a:b@zoom.us/', 'https://localhost/', 'https://youtube.com/@alder']) assert.equal(classUrl(u), '', u);
+  const a = await app(t); await a.reg('Priya', '9876543210'); await a.hook('919876543210');
+  const add = video => a.admin('/admin/sessions', { title: 'Yoga', video, starts: '2030-01-01T12:00', minutes: '60' });
+  assert.equal((await add('https://alder.test/live/x')).status, 400); assert.equal((await add('https://us02web.zoom.us/j/123')).status, 303);
+  a.c.t = Date.parse('2030-01-01T11:50:00+05:30');
+  const d = await (await a.f('/api/live/' + liveToken(a.db.byPhone('9876543210')), { method: 'POST' })).json(); assert.equal(d.url, 'https://us02web.zoom.us/j/123'); assert.equal(d.platform, 'Zoom');
 });
