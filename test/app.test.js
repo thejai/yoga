@@ -179,3 +179,13 @@ test('after class, people who joined get a review request and the others a diffe
   const b = await app(t, { GALLABOX_REVIEW_TEMPLATE: 'rev' }); await b.reg('Priya', '9876543210'); await b.hook('919876543210'); await b.admin('/admin/sessions', { title: 'x', video: 'abcdefghijk', starts: '2030-01-01T12:00', minutes: '60' });
   b.c.t = Date.parse('2030-01-01T12:05:00+05:30'); await b.f('/api/live/' + liveToken(b.db.byPhone('9876543210')), { method: 'POST' }); b.c.sent.length = 0; b.c.t = Date.parse('2030-01-01T16:01:00+05:30'); await b.tick(); assert.equal(b.c.sent.length, 0);
 });
+
+test('someone who only wrote on WhatsApp is registered by the bot when it sends their name', async t => {
+  const a = await app(t, { BOT_KEY: 'bk', GALLABOX_BOT_REPLIES: 'yes' }), get = async p => (await a.f('/api/bot/' + p, { headers: { 'x-bot-key': 'bk' } })).json();
+  assert.equal((await get('contact?phone=9876543210')).registered, 'no'); assert.equal(a.db.people().length, 0);
+  const d = await get('contact?phone=919876543210&name=' + encodeURIComponent('Priya Shah 🌸')); assert.equal(d.registered, 'yes'); assert.equal(d.returning, 'no'); assert.equal(d.name, 'Priya'); assert.match(d.class_link, /\/live\/PRIYA-\d+-/);
+  assert.ok(a.db.byPhone('9876543210').verified_at); assert.equal(a.db.unmatched().length, 0);
+  await get('contact?phone=9876543210&name=Other'); assert.equal(a.db.people().length, 1); assert.equal(a.db.byPhone('9876543210').name, 'Priya Shah 🌸');
+  for (const [i, n] of ['', '{{contact.name}}', '🌸'].entries()) assert.equal((await get(`contact?phone=987654322${i}&name=${encodeURIComponent(n)}`)).name, 'Friend');
+  assert.equal((await a.f('/api/bot/contact?phone=9876543219&name=X')).status, 401); assert.equal(a.db.people().length, 4);
+});

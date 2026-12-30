@@ -24,6 +24,7 @@ export const classUrl = v => {
   return u.href;
 };
 const platform = url => { const h = new URL(url).hostname; return [[/(^|\.)youtube\.com$/, 'YouTube'], [/(^|\.)zoom\.(us|com)$/, 'Zoom'], [/^meet\.google\.com$/, 'Google Meet'], [/(^|\.)teams\.(microsoft|live)\.com$/, 'Microsoft Teams'], [/(^|\.)instagram\.com$/, 'Instagram'], [/(^|\.)facebook\.com$/, 'Facebook']].find(([r]) => r.test(h))?.[1] || 'your class' };
+const cleanName = v => String(v ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60);
 export const liveToken = p => `${p.id}-${p.live_key}`;
 // '6:30 AM' as minutes after midnight, or -1. AM or PM is required, so 5:00 is never taken for the wrong half of the day.
 export const slotOf = v => { const m = /(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?\s*m/i.exec(String(v ?? '')); return m && +m[1] >= 1 && +m[1] <= 12 && +(m[2] || 0) < 60 ? (+m[1] % 12 + (/p/i.test(m[3]) ? 12 : 0)) * 60 + +(m[2] || 0) : -1 };
@@ -148,7 +149,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     if (path === '/health') return json(res, 200, { ok: true });
     if (post && path === '/api/register') {
       if (limited('reg:' + ip(req), 40)) return json(res, 429, { error: 'busy' });
-      const b = parse(await read(req)), phone = mobile(b?.phone), name = String(b?.name ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60);
+      const b = parse(await read(req)), phone = mobile(b?.phone), name = cleanName(b?.name);
       if (!name || !phone) return json(res, 400, { error: name ? 'phone' : 'name' });
       db.register({ name, phone, ref: /(?:^|;\s*)ref=([A-Z]+-\d+)/.exec(req.headers.cookie || '')?.[1] }, now());
       return json(res, 200, { ok: true }); // the same answer whether or not the number was already registered
@@ -162,12 +163,14 @@ Take a deep breath, smile, and see you on the mat 🌸` };
       const ask = post ? parse(await read(req)) ?? {} : Object.fromEntries(new URL(req.url, 'http://x').searchParams), phone = mobile(ask.phone), choosing = path.endsWith('choose'), slot = slotOf(ask.time);
       if (!phone) { note(`Phone: the bot sent ${got(ask.phone)}, which isn’t an Indian mobile number.`); return json(res, 400, { error: 'phone' }) }
       if (choosing && slot < 0) { note(`Time: the bot sent ${got(ask.time)}. It should be like 6:30AM.`); return json(res, 400, { error: 'time' }) }
-      let p = db.byPhone(phone);
+      let p = db.byPhone(phone), joined = false;
+      // Someone who wrote on WhatsApp without filling in the website form: registered here when the bot also sends their WhatsApp name
+      if (!p && ask.name !== undefined) { const n = cleanName(ask.name); p = db.register({ name: /\p{L}/u.test(n) && !/[{}<>]/.test(n) ? n : 'Friend', phone }, now()); joined = true }
       if (!choosing || !p?.verified_at) p = db.verify(phone, '', now()); // they wrote to us from this number, so it is verified
       const now1 = p && db.session(p.session_id), returning = !choosing && p?.slot != null && (now1 || !db.hadClass(p, now())) ? 'yes' : 'no'; // already picked a time, and that class isn't over
       if (choosing && p) p = db.choose(p, slot, now());
       const s = p && db.session(p.session_id);
-      note(!p ? 'Worked, but this number isn’t registered on the site.' : choosing && !s ? `Worked, but there is no upcoming session at ${clock(slot)}.` : '');
+      note(!p ? 'Worked, but this number isn’t registered on the site.' : joined ? 'Worked, and registered a new person from WhatsApp.' : choosing && !s ? `Worked, but there is no upcoming session at ${clock(slot)}.` : '');
       if (p && botReplies) db.linksResult(p, now());
       return json(res, 200, {
         registered: p ? 'yes' : 'no', returning, name: p ? p.name.split(' ')[0] : 'there',
