@@ -1,6 +1,6 @@
 # yoga
 
-Alder yoga website, with registration, WhatsApp verification through Gallabox, class links, reminders and referrals.
+Uneo yoga website, with registration, WhatsApp verification through Gallabox, class links, reminders and referrals.
 Needs Node 22.13 or newer. No packages to install.
 
 ```bash
@@ -21,7 +21,7 @@ Then open http://localhost:3000, and http://localhost:3000/admin (password `test
 
 Log in at `/admin`. **Sessions** is where you add the class link, and change it later if needed. **People** shows everyone, their links and referral counts.
 
-Messages contain only the person's Alder link. The real link is given out only for a valid class link and only during the class, but anyone who opens the class can then see and share it, so keep YouTube videos Unlisted.
+Messages contain only the person's Uneo link. The real link is given out only for a valid class link and only during the class, but anyone who opens the class can then see and share it, so keep YouTube videos Unlisted.
 
 **Messages** is where you write your own WhatsApp messages, preview them and send them to everyone, to a class or to one person. Without a template name they go out as ordinary text, which WhatsApp only accepts for people who wrote in the last 24 hours. For everyone else, create the template in Gallabox with the text the page gives you, and enter its name once it is approved. If you change a message after that, the template has to be changed and approved again.
 

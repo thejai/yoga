@@ -43,7 +43,7 @@ export function createApp({ env = process.env, fetcher, now = Date.now } = {}) {
   const welcomeBack = p => `Welcome back, ${p.name.split(' ')[0]}! 💚\n\nYou’re already registered for your free session 🎉\n\n🗓️ *${day(db.session(p.session_id).starts_at)}*\n🧘 *Your session link is:*\n${link(p)}\n\n🌿 Bring a friend along:\n${base}/r/${p.id}\n\nSee you on the mat 🌸`;
   const welcome = p => { const s = db.session(p.session_id); if (s && db.wasInvited(p)) return welcomeBack(p); return `Namaste ${p.name.split(' ')[0]}! 🙏✨
 
-You’re verified, and we’re so happy to have you in the Alder family 💚
+You’re verified, and we’re so happy to have you in the Uneo family 💚
 
 ${s ? `🗓️ *Your free session*\n${day(s.starts_at)}` : '🗓️ We’ll send you the time of your free session here very soon.'}
 
@@ -159,7 +159,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
     }
     if (post && path.startsWith('/admin/sessions')) {
       let video = classUrl((f.video || '').trim()); const own = video && base && new URL(video).host === new URL(base).host; if (own) video = '';
-      const starts_at = Date.parse(f.starts + ':00+05:30'), len = +f.minutes, bad = 'That class link can’t be used. Paste the full https link of the video, live stream or meeting itself, not a channel or an Alder link.';
+      const starts_at = Date.parse(f.starts + ':00+05:30'), len = +f.minutes, bad = 'That class link can’t be used. Paste the full https link of the video, live stream or meeting itself, not a channel or an Uneo link.';
       if (path === '/admin/sessions/delete') db.deleteSession(+f.id, now());
       else if (path === '/admin/sessions/resend') { if (db.session(+f.id)?.starts_at > now()) db.resend(+f.id); else error = 'That session has already started.' }
       else if (path === '/admin/sessions/video') { if (video) db.setVideo(+f.id, video); else error = bad }
@@ -248,7 +248,7 @@ Take a deep breath, smile, and see you on the mat 🌸` };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { server, tick } = createApp(), port = process.env.PORT || 3000;
-  server.listen(port, () => console.log(`Alder is running on port ${port}`));
+  server.listen(port, () => console.log(`Uneo is running on port ${port}`));
   tick(); setInterval(tick, 20e3);
   process.on('SIGTERM', () => { server.close(() => process.exit(0)); server.closeIdleConnections(); setTimeout(() => process.exit(0), 8000).unref() });
 }
